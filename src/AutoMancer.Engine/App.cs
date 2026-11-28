@@ -143,7 +143,7 @@ public class App : IAsyncDisposable
     // Still enforced: stale detection, non-empty bounds for synthesized pointer input, and keyboard focus for synthesized typing.
     public App Force => _force ? this : LazyInitializer.EnsureInitialized(ref _forceView, () => new App(_session, _providers, _options, viewOf: this, force: true));
 
-    // Waits up to ImplicitWaitMs for a visible top-level window of the app matching match (ExpectedPid defaults to this app's process; RequireNewWindow excludes this App's own root window, e.g. for a dialog whose title contains the main window's), and returns a view of this App rooted at it: finds, waits and snapshots inside the view see only that window. The view shares this App's process, options and held-input tracking; disposing it does nothing. ElementNotFoundError on timeout.
+    // Waits up to ImplicitWaitMs for a visible top-level window of the app matching match (ExpectedPid defaults to this app's process, IncludeChildProcesses widens it to that process's descendants; RequireNewWindow excludes this App's own root window, e.g. for a dialog whose title contains the main window's), and returns a view of this App rooted at it: finds, waits and snapshots inside the view see only that window. The view shares this App's process, options and held-input tracking; disposing it does nothing. ElementNotFoundError on timeout.
     public async Task<App> WaitForWindowAsync(WindowMatchOptions match, CancellationToken ct = default)
     {
         var pid = match.ExpectedPid ?? ProcessId;
@@ -152,7 +152,8 @@ public class App : IAsyncDisposable
         // Wrapped by Win32Provider so the resolver's polling (and its ElementNotFoundError on timeout) applies to windows too.
         var window = await _resolver.PollOutsideChainAsync(described, "window", _ =>
         {
-            foreach (var candidate in NativeMethods.GetVisibleTopLevelWindows(new HashSet<int> { pid }))
+            // Re-read every poll: a helper process that owns the dialog is often spawned by the very action that opens it.
+            foreach (var candidate in NativeMethods.GetVisibleTopLevelWindows(pid, match.IncludeChildProcesses))
             {
                 // RequireNewWindow skips only this App's own window, not every window open before the call: the natural flow is click, then wait, so the window is usually already open by now.
                 if (match.RequireNewWindow && candidate == RootWindowHandle)

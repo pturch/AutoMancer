@@ -101,6 +101,32 @@ public sealed class AppExpectTests
         Assert.Contains("to have a matching dialog open", error.Message);
     }
 
+    // The match overload counts only matching windows: a fake app with none passes for 0 and fails for 1, with the count in the message.
+    [Fact]
+    public async Task ToHaveWindowCountAsync_WithMatch_CountsMatchingWindowsOnly()
+    {
+        var match = new WindowMatchOptions { IncludeChildProcesses = true };
+        await Expect(FakeApp()).ToHaveWindowCountAsync(0, match);
+
+        var error = await Assert.ThrowsAsync<ExpectFailedError>(() => Expect(FakeApp()).ToHaveWindowCountAsync(1, match));
+        Assert.Contains("to have 1 matching visible window(s)", error.Message);
+        Assert.Contains("there were 0", error.Message);
+    }
+
+    // With nothing matching anywhere in the tree, "no matching dialog" passes.
+    [Fact]
+    public async Task ToHaveNoDialogAsync_WithMatch_NoMatchingWindow_Passes()
+        => await Expect(FakeApp()).ToHaveNoDialogAsync(new WindowMatchOptions { TitleContains = "Save As", IncludeChildProcesses = true });
+
+    // Widening the search to the process tree doesn't make a missing dialog pass.
+    [Fact]
+    public async Task ToHaveDialogAsync_IncludeChildProcessesButNoWindowAnywhere_StillFails()
+    {
+        var error = await Assert.ThrowsAsync<ExpectFailedError>(() => Expect(FakeApp()).ToHaveDialogAsync(new WindowMatchOptions { TitleContains = "Save As", IncludeChildProcesses = true }));
+
+        Assert.Contains("to have a matching dialog open", error.Message);
+    }
+
     [Fact]
     public async Task ToHaveMemoryBelowAsync_GenerousBoundPassesAndTinyBoundFails()
     {

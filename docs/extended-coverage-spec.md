@@ -851,6 +851,7 @@ As built:
 - **The wait goes through the resolver.** `WaitForWindowAsync` polls `PollOutsideChainAsync`, wrapping candidate windows through `Win32Provider`. A timeout raises `ElementNotFoundError` with `tried: window` and a `Name=`/`ClassName=` locator built from the criteria. That settles the first open question.
 - **Matching reuses the launch-time rules.** `AppSession.WindowSatisfiesCriteria` (now internal) runs over the visible top-level windows of `ExpectedPid` (default: this app's process).
 - **`RequireNewWindow` means "not this `App`'s own root window".** The first version excluded windows already open when `WaitForWindowAsync` was called. That's wrong for the natural flow (click, *then* wait): the dialog already exists by the time the wait starts, and was excluded. The message-box check in Task 2.3.8 caught it.
+- **One PID, not "the app's processes".** The first build searched only `ExpectedPid` (default: the app's process), narrower than this task's wording. Task 2.3.13 widens it, opt-in.
 - **Views compose:** `view.Force` and `view.WithOptions(...)` work (the latter used live with a `win32` chain inside the Open dialog). A view of a view would compose the same way, though no test does that yet.
 - **Not unit-tested:** a view needs a real top-level window of the target process, so the "searches its own root" and "dispose leaves the process" checks were done live (Task 2.3.8 below) rather than as unit tests.
 
@@ -1036,6 +1037,39 @@ As built:
 ---
 
 ## Stage 2.4 — Resource Diagnostics
+
+### Task 2.3.13: Windows from helper processes
+
+**What:** `WindowMatchOptions.IncludeChildProcesses` (default `false`) makes `App.WaitForWindowAsync` accept a window owned by any descendant of the target process (`ExpectedPid`, default: the app's own), not only the target itself. Found by `samples/ConsumerChromeTests`: Chrome shows Save As and Open from a `chrome.mojom.UtilWin` utility process, so the wait, which looked at one PID, never saw them.
+
+**Design:**
+- **Opt-in.** Widening the default would let a window from a program the app merely started (a terminal's child process, say) match by accident. `ExpectedPid` keeps meaning an exact PID.
+- **Honored only by `WaitForWindowAsync`**, like `RequireNewWindow` is honored only at launch. The option's doc comment says so.
+- **The tree is read on every poll, not once.** The helper is often spawned by the very action that opens the dialog, so a snapshot taken before the keypress would miss it.
+- **Task 2.3.7 already covers the rest.** `Win32Provider`'s owner check accepts a helper-process window, so held elements and views needed no change.
+- **Keystrokes go through the view.** `EnsureWindowReady` on the main `App` foregrounds the main window, which pulls focus off a dialog owned by another process. Typing into a helper-process dialog through the view avoids that. (A UIA value-set on Chrome's file-name field shows the text but doesn't commit it, so real keystrokes are needed there too.)
+
+**Creates:** `WindowMatchOptions.IncludeChildProcesses`; `NativeMethods.GetProcessTree` (a Toolhelp snapshot walked from the root PID, cycle-safe against a reused parent PID, and skipping a "child" that started before its parent, which is a stale link left by a parent whose PID was reused); unit tests that spawn a real child and grandchild process.
+
+**Done when:** the tree walk is unit-tested, and `samples/ConsumerChromeTests`' Save As demo finds Chrome's dialog through the option and writes the file.
+
+As built: all of the above. Verified together with Task 2.3.14's run (see below).
+
+### Task 2.3.14: Window assertions honor `IncludeChildProcesses`
+
+**What:** `AppExpect`'s window checks read one PID too: `ToHaveWindowCountAsync` and `ToHaveNoDialogAsync` used the app's process, and `ToHaveDialogAsync` did as well, though its comment promised "the same matching as `WaitForWindowAsync`". After Task 2.3.13 that promise was false for `IncludeChildProcesses`, so Chrome's Save As was invisible to all three.
+
+**Design:**
+- **`ToHaveDialogAsync(match)`** honors `match.IncludeChildProcesses`. Nothing is added to its signature.
+- **One enumeration.** `NativeMethods.GetVisibleTopLevelWindows(pid, includeChildProcesses)` is read by both `WaitForWindowAsync` and `AppExpect`, so they can't drift apart again. `AppExpect` applies `WindowSatisfiesCriteria` in one private helper.
+- **Overloads, not a bool.** `ToHaveWindowCountAsync(int, WindowMatchOptions, ...)` and `ToHaveNoDialogAsync(WindowMatchOptions, ...)` read the same way as `ToHaveDialogAsync`, and existing calls (which pass `timeoutMs` by name or not at all) keep compiling. The count overload counts the windows that satisfy `match`, main window included; the no-dialog overload means "no window other than the main one matches", where the existing no-argument form still means "no other window at all".
+- **Failure messages name what was open.** The `match` overload of `ToHaveNoDialogAsync` lists the titles of the matching windows, as the original does.
+
+**Creates:** the shared enumeration; the two `AppExpect` overloads; unit tests through the `TestingAdapter` seam (no windows anywhere: pass/fail messages); `HelperProcessWindowTests`, a live check that starts `winver.exe` as a child of the test host and asserts the wait and all four assertions see its window only with the flag, and "no dialog" flips once it exits.
+
+**Done when:** all pass, and `samples/ConsumerChromeTests` asserts `ToHaveDialogAsync` while Save As is open and `ToHaveNoDialogAsync` after it closes, both with `IncludeChildProcesses`.
+
+As built: all of the above. Verified: 505 unit tests; the 15 Notepad and test-app window-view and `AppExpect` integration tests (`WindowViewIntegrationTests`, `AppExpectIntegrationTests`, `TestAppWindowViewTests`) plus the 2 new helper-process tests; the Chrome sample (14 tests, repeated runs).
 
 ### Task 2.4.1: Resource measurement
 
@@ -1530,6 +1564,8 @@ Mirrors roadmap-spec.md's per-phase checklist; see there for the authoritative, 
 - [x] Task 2.2.6 — `Expect()` and `WaitForAsync` share a wait-condition vocabulary
 - [ ] Task 2.3.4 — native context menu fallback works when UIA can't see the popup
 - [ ] Task 2.3.12 — window views drive a dialog without a separate `App`, and popups of several kinds open, act and close through one `Popup` handle (runs before Task 2.3.4)
+- [x] Task 2.3.13 — a window owned by a helper process (Chrome's Save As) is found through `IncludeChildProcesses`
+- [x] Task 2.3.14 — `ToHaveDialogAsync`, `ToHaveNoDialogAsync` and `ToHaveWindowCountAsync` see helper-process windows when asked
 - [x] Task 2.4.2 — resource watch returns a plausible sample series against a live app
 - [ ] Task 2.5.2 — a suggested locator resolves back to the same live element
 - [x] Task 2.6.2 — visual regression assertion fails on a drifted baseline

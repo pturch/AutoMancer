@@ -132,7 +132,7 @@ public sealed class AppSession : IAsyncDisposable
 
         if (criteria is null) return true; // Accept anything
 
-        if (criteria.ExpectedPid is not null && pid != criteria.ExpectedPid) // Rule out this window if it's the wrong process
+        if (criteria.ExpectedPid is not null && pid != criteria.ExpectedPid) // Rule out the wrong process; with IncludeChildProcesses, pid is the tree's root, not necessarily the window's owner
             return false;
 
         if (criteria.TitleContains is not null && !NativeMethods.GetWindowTitle(windowHandle).Contains(criteria.TitleContains, StringComparison.OrdinalIgnoreCase)) // Rule out this window if the title doesn't match

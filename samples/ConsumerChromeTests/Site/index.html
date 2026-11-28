@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>AutoMancer Chrome Fixture</title>
+</head>
+<body>
+  <h1>AutoMancer Chrome Fixture</h1>
+
+  <!-- Permission tests: notifications resolve the same way every time, unlike geolocation, which also depends on the Windows location service. -->
+  <button id="notify" onclick="Notification.requestPermission().then(r => document.getElementById('result').textContent = 'permission:' + r)">Enable notifications</button>
+  <p id="result">permission:pending</p>
+
+  <!-- Clipboard tests: copy out of source, paste into dest. -->
+  <textarea id="source" rows="3" cols="40">Copied from Chrome — ünïcode ✓</textarea>
+  <textarea id="dest" rows="3" cols="40"></textarea>
+
+  <!-- Open dialog tests: the chosen file's name is written to fileResult. -->
+  <p><input type="file" id="upload" onchange="document.getElementById('fileResult').textContent = 'file:' + this.files[0].name"></p>
+  <p id="fileResult">file:none</p>
+
+  <!-- Download and navigation tests. -->
+  <p><a id="download" href="/report.txt" download>Download report</a></p>
+  <p><a id="next" href="/second.html">Second page</a></p>
+</body>
+</html>

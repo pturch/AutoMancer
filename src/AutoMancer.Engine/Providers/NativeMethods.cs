@@ -330,6 +330,114 @@ internal static class NativeMethods
         return found;
     }
 
+    // Returns every visible top-level window owned by pid, or by pid and everything descended from it right now when includeChildProcesses.
+    internal static List<IntPtr> GetVisibleTopLevelWindows(int pid, bool includeChildProcesses)
+    {
+        HashSet<int> processIds;
+        if (includeChildProcesses)
+            processIds = GetProcessTree(pid);
+        else
+            processIds = [pid];
+
+        return GetVisibleTopLevelWindows(processIds);
+    }
+
+    // Toolhelp snapshot flag selecting the process list.
+    private const uint Th32csSnapProcess = 0x00000002;
+
+    // One row of a Toolhelp process snapshot; only the process and parent IDs are read.
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public UIntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+    }
+
+    // Takes a snapshot of the running processes.
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+
+    // Reads the first process in a snapshot.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32 entry);
+
+    // Reads the next process in a snapshot; false once the list is exhausted.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32 entry);
+
+    // What CreateToolhelp32Snapshot returns on failure (Win32's INVALID_HANDLE_VALUE): -1, not the usual null handle.
+    private static readonly IntPtr InvalidHandleValue = new(-1);
+
+    // Releases a handle returned by CreateToolhelp32Snapshot.
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    // Returns rootPid plus every process descended from it right now (children, grandchildren, ...); just rootPid if the snapshot can't be taken.
+    internal static HashSet<int> GetProcessTree(int rootPid)
+    {
+        var snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
+        if (snapshot == InvalidHandleValue)
+            return [rootPid];
+
+        var tree = new HashSet<int> { rootPid };
+        try
+        {
+            var childrenByParent = new Dictionary<int, List<int>>();
+            var entry = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32>() };
+            for (var more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry))
+            {
+                if (!childrenByParent.TryGetValue((int)entry.th32ParentProcessID, out var children))
+                    childrenByParent[(int)entry.th32ParentProcessID] = children = [];
+                children.Add((int)entry.th32ProcessID);
+            }
+
+            var pending = new Queue<int>([rootPid]);
+            while (pending.Count > 0)
+            {
+                var parent = pending.Dequeue();
+                if (!childrenByParent.TryGetValue(parent, out var children))
+                    continue;
+                var parentStart = GetStartTime(parent);
+                foreach (var child in children)
+                {
+                    // Windows never updates a recorded parent ID, so once a parent exits and its PID is reused, its old children look like the new owner's; a real child can't predate its parent.
+                    if (parentStart is { } parentStarted && GetStartTime(child) is { } childStarted && childStarted < parentStarted)
+                        continue;
+                    // tree.Add also guards against a parent-ID cycle from a reused PID.
+                    if (tree.Add(child))
+                        pending.Enqueue(child);
+                }
+            }
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
+        return tree;
+    }
+
+    // When pid started, or null if it has exited or can't be queried; GetProcessTree treats null as "can't tell" and keeps the link.
+    private static DateTime? GetStartTime(int pid)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            return process.StartTime;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
     // Sends msg to windowHandle and waits up to timeoutMs for the reply; returns false (result zero) if it times out or the target is hung, rather than blocking forever like SendMessage.
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SendMessageTimeout(IntPtr windowHandle, uint msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);

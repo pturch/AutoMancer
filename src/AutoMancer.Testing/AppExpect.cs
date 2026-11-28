@@ -72,22 +72,28 @@ public sealed class AppExpect
     public Task ToBeRespondingAsync(int? timeoutMs = null, int? pollIntervalMs = null, CancellationToken ct = default)
         => PollAsync(IsResponding, responding => responding, "to be responding", _ => "it was not responding", timeoutMs, pollIntervalMs, ct);
 
-    // Polls until the app has exactly count visible top-level windows, its main window included.
+    // Polls until the app's own process has exactly count visible top-level windows, its main window included; helper processes aren't counted.
     public Task ToHaveWindowCountAsync(int count, int? timeoutMs = null, int? pollIntervalMs = null, CancellationToken ct = default)
-        => PollAsync(() => VisibleWindows(_app.ProcessId).Count, actual => actual == count, $"to have {count} visible window(s)", actual => $"there were {actual}", timeoutMs, pollIntervalMs, ct);
+        => PollAsync(() => NativeMethods.GetVisibleTopLevelWindows(_app.ProcessId, includeChildProcesses: false).Count, actual => actual == count, $"to have {count} visible window(s)", actual => $"there were {actual}", timeoutMs, pollIntervalMs, ct);
 
-    // Polls until a visible top-level window other than the main one matches match (pid defaults to the app's), using the same matching as WaitForWindowAsync.
+    // Polls until exactly count visible top-level windows match match (main window included, pid defaults to the app's); set IncludeChildProcesses to count windows from helper processes too.
+    public Task ToHaveWindowCountAsync(int count, WindowMatchOptions match, int? timeoutMs = null, int? pollIntervalMs = null, CancellationToken ct = default)
+        => PollAsync(() => MatchingWindows(match).Count, actual => actual == count, $"to have {count} matching visible window(s)", actual => $"there were {actual}", timeoutMs, pollIntervalMs, ct);
+
+    // Polls until a visible top-level window other than the main one matches match (pid defaults to the app's), using the same matching as WaitForWindowAsync; set IncludeChildProcesses to cover helper processes too.
     public Task ToHaveDialogAsync(WindowMatchOptions match, int? timeoutMs = null, int? pollIntervalMs = null, CancellationToken ct = default)
-    {
-        var pid = match.ExpectedPid ?? _app.ProcessId;
-        return PollAsync(() => VisibleWindows(pid).Count(w => w != _app.RootWindowHandle && AppSession.WindowSatisfiesCriteria(w, pid, match)),
+        => PollAsync(() => MatchingDialogs(match).Count,
             matching => matching > 0, "to have a matching dialog open", _ => "none was", timeoutMs, pollIntervalMs, ct);
-    }
 
-    // Polls until the app has no visible top-level window besides its main one.
+    // Polls until the app's own process has no visible top-level window besides its main one; helper processes aren't checked.
     public Task ToHaveNoDialogAsync(int? timeoutMs = null, int? pollIntervalMs = null, CancellationToken ct = default)
-        => PollAsync(() => VisibleWindows(_app.ProcessId).Where(w => w != _app.RootWindowHandle).Select(NativeMethods.GetWindowTitle).ToList(),
-            others => others.Count == 0, "to have no dialog open", others => $"these were open: {string.Join(", ", others.Select(title => $"\"{title}\""))}", timeoutMs, pollIntervalMs, ct);
+        => PollAsync(() => NativeMethods.GetVisibleTopLevelWindows(_app.ProcessId, includeChildProcesses: false).Where(w => w != _app.RootWindowHandle).Select(NativeMethods.GetWindowTitle).ToList(),
+            others => others.Count == 0, "to have no dialog open", DescribeOpenDialogs, timeoutMs, pollIntervalMs, ct);
+
+    // Polls until no visible top-level window other than the main one matches match, using the same matching as WaitForWindowAsync; set IncludeChildProcesses to cover helper processes too.
+    public Task ToHaveNoDialogAsync(WindowMatchOptions match, int? timeoutMs = null, int? pollIntervalMs = null, CancellationToken ct = default)
+        => PollAsync(() => MatchingDialogs(match).Select(NativeMethods.GetWindowTitle).ToList(),
+            matching => matching.Count == 0, "to have no matching dialog open", DescribeOpenDialogs, timeoutMs, pollIntervalMs, ct);
 
     // ---- Stability and resources ----
 
@@ -118,8 +124,21 @@ public sealed class AppExpect
     // Reads the main window's current title.
     private string Title() => NativeMethods.GetWindowTitle(_app.RootWindowHandle);
 
-    // Returns every visible top-level window owned by processId.
-    private static List<IntPtr> VisibleWindows(int processId) => NativeMethods.GetVisibleTopLevelWindows(new HashSet<int> { processId });
+    // Returns the visible top-level windows that satisfy match (pid defaults to the app's), main window included; the one place AppExpect applies WaitForWindowAsync's matching.
+    private List<IntPtr> MatchingWindows(WindowMatchOptions match)
+    {
+        var pid = match.ExpectedPid ?? _app.ProcessId;
+        return NativeMethods.GetVisibleTopLevelWindows(pid, match.IncludeChildProcesses)
+            .Where(w => AppSession.WindowSatisfiesCriteria(w, pid, match))
+            .ToList();
+    }
+
+    // Returns the windows that satisfy match other than the app's main window.
+    private List<IntPtr> MatchingDialogs(WindowMatchOptions match)
+        => MatchingWindows(match).Where(w => w != _app.RootWindowHandle).ToList();
+
+    // Formats the titles of the dialogs still open for a failure message.
+    private static string DescribeOpenDialogs(List<string> titles) => $"these were open: {string.Join(", ", titles.Select(title => $"\"{title}\""))}";
 
     // True once the app's process has exited (or its PID no longer resolves).
     private bool HasExited()

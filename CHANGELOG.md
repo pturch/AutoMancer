@@ -4,6 +4,14 @@ All notable changes to AutoMancer are documented here, described by what you'll 
 
 ## Unreleased
 
+### Dialogs in Helper Processes — Chrome's File Dialogs, and Others Like Them
+
+#### Added
+
+- **Wait for a window from the app's helper processes** — `WaitForWindowAsync` used to look only at the app's own process, so a dialog an app shows from a helper (Chrome's Save As and Open, for one) was never found. Set `IncludeChildProcesses = true` on the match and the search covers everything the app has started. It's off by default, so a window from a program the app merely launched never matches by accident.
+- **Window assertions that see helper-process windows too** — `Expect(app).ToHaveDialogAsync` now honors `IncludeChildProcesses`, and `ToHaveNoDialogAsync` and `ToHaveWindowCountAsync` take a `WindowMatchOptions` so they can be asked about the app's whole process tree. Without a match they behave as before.
+- **A Chrome example** — `samples/ConsumerChromeTests` drives what a page-level tool can't reach: Chrome's real Save As and Open dialogs (saving and cancelling), the notification permission bubble (allowing and blocking), the clipboard in both directions with Notepad, downloads, tabs, the address bar, Back and the app menu, and print preview.
+
 ### CLI Parity — The Command Line Catches Up with the Engine
 
 #### Added

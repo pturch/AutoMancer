@@ -321,7 +321,7 @@ An `App` only searches inside the window it's rooted at, so a menu or dialog tha
 
 **For a popup (a menu, dropdown, tooltip or flyout),** `OpenPopupAsync` triggers it on a target and waits for it to appear. The trigger is a left-click by default, but it could be a right-click, Shift+F10, Alt+Down or hover. `expect` describes what the popup contains, so the correct one is found. You get back a `Popup`, which works like an `App` that only searches inside the popup: every action, wait and `Expect` behaves as usual.
 
-**For a dialog or second window,** `WaitForWindowAsync` waits for a matching window of the same app and returns an `App` rooted at it, called a window view. Disposing a view never closes the app.
+**For a dialog or second window,** `WaitForWindowAsync` waits for a matching window of the same app and returns an `App` rooted at it, called a window view. Disposing a view never closes the app. If the app shows its dialogs from a helper process, as Chrome does for file dialogs, set `IncludeChildProcesses = true` and the search covers the app's whole process tree.
 
 ```csharp
 // Context menus: the one-call shortcut, or open, inspect and act.

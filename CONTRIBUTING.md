@@ -30,6 +30,7 @@ There are many ways to write valid code, but making sure they share a look and f
 
 - **Write the minimum code that satisfies the requirement.** Speculative abstractions and helper methods for single call sites tend to lead to bloat. Multiple instances of a pattern (or a clear architectural plan) are reasons to start abstracting.
 - **Leverage existing packages instead of introducing new ones.** For example, AutoMancer is currently using `System.Text.Json`, not Newtonsoft.Json. Changing from one to the other would merit a discussion.
+- **Record every new third-party package in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)**, with its version, where it is used and its licence text. Check that the licence is compatible with Apache 2.0 first.
 - **Use comments wisely.** Every function/method and every class/struct/enum gets a one-line topline comment directly above it explaining its purpose. This includes  constructors and private helpers that might seem obvious to the author; the intention is to help the other maintainers. Beyond that, use inline comments only when the *why* is non-obvious.
 - **Formatting:** Every `.cs` file starts with:
 

@@ -8,13 +8,17 @@ Windows UI automation engine — C# class library + CLI + HTTP daemon + polyglot
 dotnet build AutoMancer.slnx
 dotnet test tests/AutoMancer.Engine.Tests/ --filter "Category!=Integration"
 dotnet test tests/AutoMancer.Engine.Tests/ --filter "Category=Integration"   # requires Windows + Notepad
+dotnet test tests/AutoMancer.Cli.Tests/ --filter "Category!=Integration"     # no live UI
+dotnet test tests/AutoMancer.Cli.Tests/ --filter "Category=Integration"      # requires Windows; launches GridHost
 dotnet test samples/ConsumerNotepadTests/                                   # requires Windows + Notepad
 dotnet test samples/ConsumerVsCodeTests/                                    # requires Windows + Visual Studio Code
 ```
 
-**Never run `dotnet test AutoMancer.slnx`** to exercise the integration suites. It runs every test project in the solution concurrently, and Windows 11 Notepad is single-instance — `AutoMancer.Engine.Tests`'s Notepad integration tests and `samples/ConsumerNotepadTests`'s demo tests will fight over the same OS-level window, producing flaky, non-reproducible failures. Run each Notepad-touching project one at a time via the commands above. `AutoMancer.Cli.Tests` has no live-UI dependency and is safe to run alongside anything. `samples/ConsumerVsCodeTests` launches its own fully isolated VS Code instance (own `--user-data-dir`), so it's exempt from the single-instance window-handoff problem specifically — but it still drives SendInput/SetForegroundWindow like every other live-UI project here, so don't run it concurrently with the Notepad projects (or anything else touching a real window) either; the same foreground-window contention applies regardless of which app is targeted.
+**Never run `dotnet test AutoMancer.slnx`** to exercise the integration suites. It runs every test project in the solution concurrently, and Windows 11 Notepad is single-instance — `AutoMancer.Engine.Tests`'s Notepad integration tests and `samples/ConsumerNotepadTests`'s demo tests will fight over the same OS-level window, producing flaky, non-reproducible failures. Run each Notepad-touching project one at a time via the commands above. `AutoMancer.Cli.Tests` is safe to run alongside anything when filtered with `Category!=Integration`; its `Category=Integration` tests launch GridHost and take the foreground, so run them one at a time like the other live-UI projects. `samples/ConsumerVsCodeTests` launches its own fully isolated VS Code instance (own `--user-data-dir`), so it's exempt from the single-instance window-handoff problem specifically — but it still drives SendInput/SetForegroundWindow like every other live-UI project here, so don't run it concurrently with the Notepad projects (or anything else touching a real window) either; the same foreground-window contention applies regardless of which app is targeted.
 
 The solution file is `.slnx` (not `.sln`) — that is the .NET 10 SDK default.
+
+**Any test that launches an app, drives real input, or needs a window on screen must carry `[Trait("Category", "Integration")]`**, in every test project. The `Category!=Integration` runs are the hands-off, parallel-safe ones, and the tag is what keeps them that way.
 
 ## Never commit automatically
 

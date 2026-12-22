@@ -57,19 +57,19 @@ public sealed class CliAppTests
     [Fact]
     public async Task ParseError_Text_StdoutStaysClean()
     {
-        var (stdout, stderr, exitCode) = await CliTestHelper.RunAppAsync("find", "--value", "x");
+        var (stdout, stderr, exitCode) = await CliTestHelper.RunAppAsync("click", "--value", "x");
 
         Assert.Equal(CliExitCode.Usage, exitCode);
         Assert.Empty(stdout);
         Assert.Contains("Option '--by' is required.", stderr);
-        Assert.Contains("Run 'automancer find --help' for usage.", stderr);
+        Assert.Contains("Run 'automancer click --help' for usage.", stderr);
         Assert.DoesNotContain("Description:", stderr);
     }
 
     // A syntax error with --json is one JSON usage error on stdout, wherever --json appears, and stderr stays empty.
     [Theory]
-    [InlineData("find", "--value", "x", "--json")]
-    [InlineData("--json", "find", "--value", "x")]
+    [InlineData("click", "--value", "x", "--json")]
+    [InlineData("--json", "click", "--value", "x")]
     [InlineData("nosuchcommand", "--json")]
     [InlineData("configure", "--implicit-wait", "abc", "--json")]
     [InlineData("assert", "--pid", "abc", "--json")]

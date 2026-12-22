@@ -227,6 +227,6 @@ public sealed class Win32Provider : IElementProvider, IElementIdentity
     internal static (Rect Rect, bool Success) GetRect(IntPtr windowHandle)
     {
         var ok = NativeMethods.GetWindowRect(windowHandle, out var rect);
-        return (new Rect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top), ok);
+        return (rect.ToRect(), ok);
     }
 }

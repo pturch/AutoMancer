@@ -19,7 +19,7 @@ public static class WindowAction
     public static Task<Rect> GetSizeAsync(IntPtr windowHandle, CancellationToken ct = default) => Task.Run(() =>
     {
         NativeMethods.GetWindowRect(windowHandle, out var r).ThrowIfFailed("GetWindowRect");
-        return new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+        return r.ToRect();
     }, ct);
 
     // Moves the window's top-left corner to (x, y) in physical screen coordinates; size is unchanged.

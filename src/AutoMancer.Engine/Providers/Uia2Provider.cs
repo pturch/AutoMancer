@@ -314,5 +314,5 @@ public sealed class Uia2Provider : IElementProvider, IElementIdentity
     private static string GetRuntimeId(AutomationElement element) => string.Join(".", element.GetRuntimeId());
 
     // Converts a System.Windows.Rect into AutoMancer's Rect struct.
-    private static Rect ToRect(System.Windows.Rect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
+    internal static Rect ToRect(System.Windows.Rect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
 }

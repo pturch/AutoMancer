@@ -26,6 +26,23 @@ public sealed class GridHostIntegrationTests(GridHostFixture fixture) : IClassFi
         Assert.Equal(3, await app.GetGridColumnCountAsync(FruitGrid));
     }
 
+    // The properties report the app's own process, a window handle, a framework and the patterns a CheckBox really supports, through both UIA providers.
+    [Theory]
+    [InlineData("uia3")]
+    [InlineData("uia2")]
+    public async Task GetProperties_ReportsProcessAndSupportedPatterns(string provider)
+    {
+        var app = _app.WithOptions(new AppOptions { ProviderChain = [provider] });
+
+        var properties = await app.GetPropertiesAsync(LoggingCheck);
+
+        Assert.NotNull(properties);
+        Assert.Equal(app.ProcessId, properties.Value.ProcessId);
+        Assert.Contains("Toggle", properties.Value.SupportedPatterns);
+        Assert.NotEmpty(properties.Value.FrameworkId ?? "");
+        Assert.True(properties.Value.IsKeyboardFocusable);
+    }
+
     // GetGridCellAsync returns a normal handle whose text is the cell's content, so the rest of the API works on it; checked through both UIA providers.
     [Theory]
     [InlineData("uia3")]
@@ -37,6 +54,39 @@ public sealed class GridHostIntegrationTests(GridHostFixture fixture) : IClassFi
         var cell = await app.GetGridCellAsync(FruitGrid, row: 2, column: 1);
 
         Assert.Equal("Dark red", await app.GetValueAsync(Locator.ByRuntimeId(cell!.Id)));
+    }
+
+    // The multi-select list reports its Selection rules and the grid cell its GridItem position, through both UIA providers.
+    [Theory]
+    [InlineData("uia3")]
+    [InlineData("uia2")]
+    public async Task PatternDetails_ListAndCell_ReportSelectionAndGridItem(string provider)
+    {
+        var app = _app.WithOptions(new AppOptions { ProviderChain = [provider] });
+
+        var selection = Assert.Single(await app.GetPatternDetailsAsync(GreekList), p => p.Name == "Selection");
+        var cell = await app.GetGridCellAsync(FruitGrid, row: 2, column: 1);
+        var gridItem = Assert.Single(await app.GetPatternDetailsAsync(Locator.ByRuntimeId(cell!.Id)), p => p.Name == "GridItem");
+
+        Assert.Equal(true, selection.Values.Single(v => v.Key == "CanSelectMultiple").Value);
+        Assert.Equal([2, 1, 1, 1], gridItem.Values.Select(v => v.Value));
+    }
+
+    // Every pattern that has values is also in the supported list, so the two separate pattern probes can't drift apart; checked on each fixture control through both UIA providers.
+    [Theory]
+    [InlineData("uia3")]
+    [InlineData("uia2")]
+    public async Task PatternDetails_AreAllListedAsSupported(string provider)
+    {
+        var app = _app.WithOptions(new AppOptions { ProviderChain = [provider] });
+        var cell = await app.GetGridCellAsync(FruitGrid, row: 2, column: 1);
+
+        foreach (var locator in new[] { FruitGrid, GreekList, LoggingCheck, SizeCombo, VolumeSlider, LoadProgress, Locator.ByRuntimeId(cell!.Id) })
+        {
+            var supported = (await app.GetPropertiesAsync(locator))!.Value.SupportedPatterns!;
+            foreach (var pattern in await app.GetPatternDetailsAsync(locator))
+                Assert.Contains(pattern.Name, supported);
+        }
     }
 
     // A control with no grid pattern reads as an empty grid: zero counts and no cell, not an exception.

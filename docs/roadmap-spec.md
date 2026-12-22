@@ -658,7 +658,7 @@ Batch numbers below match `sdks-spec.md`'s task numbers 1:1 (batch `3.4.4` is Ta
 
 **Idea:** A live "hover to inspect" mode — CLI or lightweight GUI — that highlights whatever element is under the cursor in real time and prints its locator candidates (`Name`, `AutomationId`, `ControlType`, `AutoMancerXPath`), the way browser dev tools' "inspect element" does.
 
-- Reuses existing engine primitives end to end: `Uia3Provider`'s element-from-point lookup, `LocatorSuggester` (Stage 2.5) for the locator to print, and `ScreenshotAction`'s GDI+ path for the highlight overlay — no new resolution or interaction logic.
+- Point resolution (`Screen.ElementFromPointAsync`, `Screen.GetWindowAtPoint`, `App.AttachByWindowAsync`) and the one-shot CLI lookups (`find --at`, `tree --at`) are built; `LocatorSuggester` (Stage 2.5) supplies the locator. Still to build: the live mode and its highlight overlay.
 - New surface is really just a CLI mode (or a tiny always-on-top overlay window) that polls the cursor position and re-renders.
 - **Why it's here instead of a numbered stage:** it's a developer-experience tool for *writing* automation faster, not a capability the engine or a consuming test needs — nothing downstream depends on it, and `automancer find`/`tree` already cover the non-interactive version of the same job.
 

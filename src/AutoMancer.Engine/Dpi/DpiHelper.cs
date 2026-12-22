@@ -35,6 +35,6 @@ public static class DpiHelper
     private static Rect GetWindowRect(IntPtr windowHandle)
     {
         NativeMethods.GetWindowRect(windowHandle, out var rect);
-        return new Rect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
+        return rect.ToRect();
     }
 }

@@ -13,8 +13,8 @@ public abstract class TestAppFixture(string appName) : IAsyncLifetime
     public static readonly Locator FruitCombo = Locator.ByAutomationId("fruitCombo");
     public static readonly Locator TipLabel = Locator.ByAutomationId("tipLabel");
 
-    // The test apps live outside the repo, one project folder each: %TEMP%\AutoMancer.TestApps\<appName>\.
-    private static readonly string AppsRoot = Path.Combine(Path.GetTempPath(), "AutoMancer.TestApps");
+    // The test apps live outside the repo, one project folder each under C:\temp, which Windows temp cleanup leaves alone.
+    private const string AppsRoot = @"C:\temp\AutoMancer.TestApps";
 
     public App App { get; private set; } = null!;
 

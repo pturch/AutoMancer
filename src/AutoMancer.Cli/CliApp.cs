@@ -21,6 +21,7 @@ public static class CliApp
         root.Add(ConfigureCommand.Build());
         root.Add(FindCommand.Build());
         root.Add(TreeCommand.Build());
+        root.Add(InspectCommand.Build());
         root.Add(ClickCommand.Build());
         root.Add(TypeCommand.Build());
         root.Add(ScreenshotCommand.Build());

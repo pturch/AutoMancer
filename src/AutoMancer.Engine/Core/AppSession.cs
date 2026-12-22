@@ -169,6 +169,26 @@ public sealed class AppSession : IAsyncDisposable
         return Task.FromResult(FromProcess(process));
     }
 
+    // Creates a session rooted at exactly this top-level window, which need not be its process's main window.
+    public static Task<AppSession> AttachByWindowAsync(IntPtr windowHandle, IEngineLogger? logger = null, CancellationToken ct = default)
+    {
+        if (NativeMethods.GetWindowThreadProcessId(windowHandle, out var pid) == 0)
+            throw new AppLaunchError($"No window with handle {windowHandle} found.");
+
+        Process process;
+        try
+        {
+            process = Process.GetProcessById((int)pid);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new AppLaunchError($"The process that owned window {windowHandle} has exited.", ex);
+        }
+
+        logger?.Info("Attached to window", new { pid = process.Id, window = windowHandle.ToInt64() });
+        return Task.FromResult(new AppSession(Guid.NewGuid().ToString("N"), process, windowHandle));
+    }
+
     // Finds the first windowed process whose title contains the given string (case-insensitive).
     public static Task<AppSession> AttachByTitleAsync(string title, IEngineLogger? logger = null, CancellationToken ct = default) =>
         AttachByTitleAsync(new WindowMatchOptions { TitleContains = title }, logger, ct);

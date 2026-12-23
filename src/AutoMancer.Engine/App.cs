@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using AutoMancer.Engine.Actions;
 using AutoMancer.Engine.Core;
 using AutoMancer.Engine.Diagnostics;
+using AutoMancer.Engine.Dpi;
 using AutoMancer.Engine.Errors;
 using AutoMancer.Engine.Providers;
 using Interop.UIAutomationClient;
@@ -113,6 +114,14 @@ public class App : IAsyncDisposable
     {
         options ??= AppOptions.Default;
         var session = await AppSession.AttachByPidAsync(pid, windowMatch, options.Logger, ct);
+        return new App(session, BuildProviders(options.ProviderChain), options);
+    }
+
+    // Wraps exactly this top-level window, e.g. one from Screen.GetWindowAtPoint, for a window that may not be its process's main one; disposing the result kills that process, so call WithOptions on it for a view that doesn't.
+    public static async Task<App> AttachByWindowAsync(IntPtr windowHandle, AppOptions? options = null, CancellationToken ct = default)
+    {
+        options ??= AppOptions.Default;
+        var session = await AppSession.AttachByWindowAsync(windowHandle, options.Logger, ct);
         return new App(session, BuildProviders(options.ProviderChain), options);
     }
 
@@ -287,6 +296,22 @@ public class App : IAsyncDisposable
         string? value = null;
         await FindAndRunAsync(locator, async el => value = el.Operator is null ? null : await el.Operator.TryGetValueAsync(el, ct), ct);
         return value;
+    }
+
+    // Finds the element and reports its supported control patterns with their current values; empty if it supports none of those reported.
+    public async Task<IReadOnlyList<PatternDetail>> GetPatternDetailsAsync(Locator locator, CancellationToken ct = default)
+    {
+        IReadOnlyList<PatternDetail> details = [];
+        await FindAndRunAsync(locator, async el => details = await PatternDetailsAction.GetAsync(el, ct), ct);
+        return details;
+    }
+
+    // Finds the element and reads its identity, focus and flag properties and every control pattern it supports; null when its provider can't report them.
+    public async Task<ElementProperties?> GetPropertiesAsync(Locator locator, CancellationToken ct = default)
+    {
+        ElementProperties? properties = null;
+        await FindAndRunAsync(locator, async el => properties = await ElementPropertiesAction.GetAsync(el, ct), ct);
+        return properties;
     }
 
     // Reports whether a click at the element's center would reach it right now, without foregrounding — false if another window or (uia3 only) an in-app overlay covers it, or it has no on-screen bounds.

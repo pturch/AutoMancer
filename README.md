@@ -86,8 +86,9 @@ Every command acts on one app. Name it with `--pid <n>`, or leave that out and t
 |---|---|
 | `launch <executable>` | Starts the app, makes it the current target, and prints its PID. `--args` passes command-line arguments straight through |
 | `configure` | Shows or changes the current target (`--attach`, `--clear`) and the saved engine settings (`--implicit-wait`, `--action-delay`, …, `--reset`) |
-| `find` | Resolves one element and prints its properties (name, automation ID, control type, class name, bounding rect, …) |
-| `tree` | Snapshots the element tree and prints it as an indented list; `--depth` and `--interactive-only` keep it short |
+| `find` | Resolves one element, by locator or screen point, and prints its properties; `--details` adds its value and pattern state, `--suggest` a locator for it |
+| `tree` | Snapshots the element tree and prints it as an indented list; `--depth` and `--interactive-only` keep it short, `--at` marks what is at a screen point |
+| `inspect` | Follows the mouse and prints the element under it until Ctrl+C; `--at x,y` holds at a point, `--overlay` draws a frame around the element, `--details` adds value and pattern state, `--suggest` a locator once it rests, `--record` logs what you rest on, `--tui` opens a full-screen tree browser |
 | `click` | Resolves one element and clicks it; `--double` and `--right` change the click |
 | `type <text>` | Resolves one element and types the text into it |
 | `key <key>`, `hotkey <chord>` | Presses a key (`Enter`, `F5`, …) or a combination (`ctrl+shift+s`) |
@@ -513,4 +514,4 @@ See [`samples/ConsumerNotepadTests/EngineLoggerDemoTests.cs`](samples/ConsumerNo
 
 ## License:
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+Apache License 2.0 — see [LICENSE](LICENSE). Third-party components and their licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

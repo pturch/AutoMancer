@@ -100,6 +100,52 @@ public sealed class CliSessionTests
         Assert.Equal(CliExitCode.Error, exitCode);
     }
 
+    // A streaming body that returns normally exits 0 and prints nothing.
+    [Fact]
+    public async Task Streaming_NormalReturn_ExitsZeroWithNoOutput()
+    {
+        var (stdout, stderr, exitCode) = await CliTestHelper.RunAsync(StreamingProbe(_ => Task.CompletedTask));
+
+        Assert.Equal(0, exitCode);
+        Assert.Empty(stdout);
+        Assert.Empty(stderr);
+    }
+
+    // A streaming body that throws a mapped error exits with that error's code, message on stderr, nothing on stdout.
+    [Fact]
+    public async Task Streaming_MappedError_ExitsWithItsCode()
+    {
+        var (stdout, stderr, exitCode) = await CliTestHelper.RunAsync(StreamingProbe(_ => throw new TargetNotFoundException("no app")));
+
+        Assert.Equal(CliExitCode.TargetNotFound, exitCode);
+        Assert.Empty(stdout);
+        Assert.Contains("no app", stderr);
+    }
+
+    // Cancelling a streaming body (Ctrl+C) is a clean exit 0, not the generic error.
+    [Fact]
+    public async Task Streaming_Cancellation_ExitsZero()
+    {
+        using var cts = new CancellationTokenSource();
+        var parseResult = new Command("probe").Parse([]);
+
+        var exitCode = await CliSession.RunStreamingAsync(parseResult, cts.Token, async ct =>
+        {
+            await cts.CancelAsync();
+            ct.ThrowIfCancellationRequested();
+        });
+
+        Assert.Equal(CliExitCode.Ok, exitCode);
+    }
+
+    // Builds a throwaway 'probe' command whose streaming body is the given function.
+    private static Command StreamingProbe(Func<CancellationToken, Task> body)
+    {
+        var command = new Command("probe");
+        command.SetAction((pr, token) => CliSession.RunStreamingAsync(pr, token, body));
+        return command;
+    }
+
     // Supplies one exception per mapping row.
     public static TheoryData<Exception, int, string> MappedErrors() => new()
     {

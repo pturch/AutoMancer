@@ -38,7 +38,7 @@ jobs:
         run: dotnet test tests/AutoMancer.Engine.Tests/ --no-build --configuration Release --filter "Category!=Integration" --logger "trx;LogFileName=engine-tests.trx" --results-directory TestResults
 
       - name: Test Cli
-        run: dotnet test tests/AutoMancer.Cli.Tests/ --no-build --configuration Release --logger "trx;LogFileName=cli-tests.trx" --results-directory TestResults
+        run: dotnet test tests/AutoMancer.Cli.Tests/ --no-build --configuration Release --filter "Category!=Integration" --logger "trx;LogFileName=cli-tests.trx" --results-directory TestResults
 
       - name: Upload test results
         if: failure()

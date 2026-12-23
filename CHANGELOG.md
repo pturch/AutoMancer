@@ -4,6 +4,22 @@ All notable changes to AutoMancer are documented here, described by what you'll 
 
 ## Unreleased
 
+### Element Inspector — Finding Out What's on Screen
+
+#### Added
+
+- **Point at something instead of describing it** — `find --at x,y` or `find --at mouse` tells you what's there, in whatever app it is, and `tree --at` prints that window with the element marked.
+- **Watch what is under the mouse** — `inspect` follows the pointer and prints the element there until Ctrl+C. `--at x,y` holds at a point, `--overlay` draws a frame around the element (`--duration` closes it after a set time), `--details` adds value and pattern state, `--suggest` prints a locator once the pointer rests, and `--record <path>` logs only what you rested on, not what you swept past. `--tui` opens a full-screen browser of the window's element tree with a property panel; arrow keys browse, and number keys toggle following, the frame, recording, details, suggestions and colour. Every key is drawn as a keycap, such as `[s] screenshot`, so it reads as a button. `/` search reports whether a locator was unique or how many elements it matched and `n`/`N` step through them, `c` copies the suggested locator, and `s` saves a screenshot of the selected element.
+- **More in `--details`** — `find --details` and `inspect --details` now also report the process id, window handle, framework, focus state, access key, help text, flags and every control pattern the element supports, covering all 34 UI Automation patterns (`App.GetPropertiesAsync` in the engine). The values of 15 patterns are shown, not just five: also Scroll, Text (the selected text), Window, Transform, Dock, Selection, Table, TableItem, GridItem and MultipleView. In the TUI, key `4` shows a fixed block of ten rows (`Value:`, `State:`, `Layout:`, `Other:`, `Process:`, `Focus:`, `Flags:`, `Help:`, `Status:`, `Supports:`), left blank where the element has nothing, so rows no longer pop in.
+- **See an element's state** — `find --details` shows its current value or text and whether it's checked, expanded or selected, a slider's range and a grid's size.
+- **Ask what to write in your script** — `find --suggest` prints the most stable `--by`/`--value` pair for the element and says whether it's likely to last.
+- **The same lookups from code** — `Screen.ElementFromPointAsync`, `Screen.GetWindowAtPoint`, `Screen.GetCursorPosition`, `App.AttachByWindowAsync` (for a window that isn't an app's main one) and `GetPatternDetailsAsync`.
+- **`find` says whether an element can be used** — it now shows whether the element is enabled and whether it's offscreen, in text and in `--json`.
+
+#### Changed
+
+- **`tree --depth` shows where it stopped** — a branch that was cut ends in a `…` line (`"truncated": true` in JSON), so it no longer looks the same as an element with nothing under it.
+
 ### Dialogs in Helper Processes — Chrome's File Dialogs, and Others Like Them
 
 #### Added

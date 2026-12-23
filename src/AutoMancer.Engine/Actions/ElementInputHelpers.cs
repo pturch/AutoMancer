@@ -112,16 +112,14 @@ internal static class ElementInputHelpers
                     request.AddProperty(UIA_PropertyIds.UIA_IsEnabledPropertyId);
                     request.AddProperty(UIA_PropertyIds.UIA_IsOffscreenPropertyId);
                     var uia3State = uia3.BuildUpdatedCache(request);
-                    var r = uia3State.CachedBoundingRectangle;
-                    return new(uia3State.CachedIsEnabled != 0, uia3State.CachedIsOffscreen != 0, new Rect(r.left, r.top, r.right - r.left, r.bottom - r.top));
+                    return new(uia3State.CachedIsEnabled != 0, uia3State.CachedIsOffscreen != 0, Uia3Provider.ToRect(uia3State.CachedBoundingRectangle));
                 case AutomationElement uia2:
                     var request2 = new CacheRequest { TreeFilter = Automation.RawViewCondition };
                     request2.Add(AutomationElement.BoundingRectangleProperty);
                     request2.Add(AutomationElement.IsEnabledProperty);
                     request2.Add(AutomationElement.IsOffscreenProperty);
                     var uia2State = uia2.GetUpdatedCache(request2).Cached;
-                    var b = uia2State.BoundingRectangle;
-                    return new(uia2State.IsEnabled, uia2State.IsOffscreen, new Rect(b.X, b.Y, b.Width, b.Height));
+                    return new(uia2State.IsEnabled, uia2State.IsOffscreen, Uia2Provider.ToRect(uia2State.BoundingRectangle));
                 case IntPtr windowHandle:
                     // Plain user32 calls with no cross-process marshaling, so no batching is needed; a closed window's failed rect reads as not visible, as Win32Provider reports it.
                     var (rect, rectOk) = Win32Provider.GetRect(windowHandle);

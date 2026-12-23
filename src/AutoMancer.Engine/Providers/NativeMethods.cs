@@ -125,6 +125,9 @@ internal static class NativeMethods
         public int Top;
         public int Right;
         public int Bottom;
+
+        // The same rectangle as AutoMancer's Rect (x, y, width, height).
+        internal readonly Rect ToRect() => new(Left, Top, Right - Left, Bottom - Top);
     }
 
     // Reads the current physical-screen position of the mouse cursor.
@@ -489,8 +492,7 @@ internal static class NativeMethods
         var text = new StringBuilder(length + 1);
         GetMenuString(menu, (uint)position, text, text.Capacity, MfByPosition);
 
-        var bounds = new Rect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
-        return new NativeMenuItemInfo(length > 0 ? text.ToString() : null, (state & MfGrayedOrDisabled) == 0, bounds);
+        return new NativeMenuItemInfo(length > 0 ? text.ToString() : null, (state & MfGrayedOrDisabled) == 0, rect.ToRect());
     }
 
     // Returns the PID of the process that created windowHandle.
@@ -507,9 +509,9 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     internal static extern uint GetGuiResources(IntPtr processHandle, uint uiFlags);
 
-    // Returns the calling thread's id, for AttachThreadInput.
+    // Returns the calling thread's id, for AttachThreadInput and for posting a message to this thread's queue.
     [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
+    internal static extern uint GetCurrentThreadId();
 
     // Joins (attach=true) or leaves one thread's input queue to/from another's, sharing focus and keyboard state while joined.
     [DllImport("user32.dll")]
@@ -598,6 +600,8 @@ internal static class NativeMethods
         NoMove     = 0x0002,
         NoZOrder   = 0x0004,
         NoActivate = 0x0010,
+        ShowWindow = 0x0040,
+        HideWindow = 0x0080,
     }
 
     internal const int SwRestore  = 9;

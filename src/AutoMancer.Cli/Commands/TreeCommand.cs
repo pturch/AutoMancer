@@ -14,12 +14,14 @@ internal static class TreeCommand
         var depthOpt   = new Option<int?>("--depth") { Description = "Show at most this many levels below each root (0 = roots only); applied after --interactive-only." };
         var interactiveOpt = new Option<bool>("--interactive-only") { Description = "Keep only controls a user can act on (buttons, edits, list items, ...); their children move up to the nearest kept ancestor." };
         var scopeOpts  = new ScopeOptions();
+        var pointOpts  = new PointOptions();
 
         var command = new Command("tree", "Snapshot the element tree and print it.");
         command.Add(depthOpt);
         command.Add(interactiveOpt);
         scopeOpts.AddTo(command);
-        command.SetAction((pr, token) => CliSession.RunAsync(pr, token, async (pid, ct) =>
+        pointOpts.AddTo(command);
+        command.SetAction((pr, token) => CliSession.RunAsync(pr, token, async ct =>
         {
             // Step 1: read and validate the filter options before touching the app.
             var depth       = pr.GetValue(depthOpt);
@@ -28,8 +30,22 @@ internal static class TreeCommand
                 throw new ArgumentException("--depth must be 0 or greater.");
             var scope = scopeOpts.Parse(pr);
 
-            // Step 2: attach and take the full snapshot; every filter below only trims this result.
-            await using var app = await CliSession.AttachAsync(pid, ct);
+            var point = pointOpts.Parse(pr);
+
+            // Step 2: attach to the target, or to the window at the point and note which element is there, then take the full snapshot; every filter below only trims it.
+            App attached;
+            string? markedId = null;
+            if (point is { } at)
+            {
+                var window = PointOptions.WindowAt(at);
+                markedId = (await Screen.ElementFromPointAsync(at.X, at.Y, ct))?.Id;
+                attached = await CliSession.AttachAsync(window, ct);
+            }
+            else
+            {
+                attached = await CliSession.AttachAsync(CliSession.ResolveTarget(pr), ct);
+            }
+            await using var app = attached;
             IReadOnlyList<ElementSnapshot>? roots = await app.SnapshotAsync(ct);
 
             // Step 3: apply the filters in order: --within (start from one element), --interactive-only, then --depth.
@@ -40,18 +56,17 @@ internal static class TreeCommand
                     ?? throw new InvalidOperationException($"Element '{rootId}' resolved but is not in the tree snapshot.");
                 roots = [found];
             }
+            // Whether the pointed-at element is there to be marked before the filters below can hide it.
+            var markable = markedId is not null && roots?.DescendantsAndSelf().Any(n => n.Id == markedId) == true;
             if (roots is not null && interactive)
                 roots = [.. roots.SelectMany(KeepInteractive)];
-            if (roots is not null && depth is { } maxDepth)
-                roots = [.. roots.Select(r => Truncate(r, maxDepth))];
 
-            // Step 4: render the remaining tree as indented text, or report it empty.
-            if (roots is null || roots.Count == 0)
-                return new CliResult("(empty tree)", new { roots = Array.Empty<ElementSnapshot>() });
-            var sb = new System.Text.StringBuilder();
-            foreach (var root in roots)
-                Print(sb, root, 0);
-            return new CliResult(sb.ToString().TrimEnd(), new { roots });
+            // Step 4: apply --depth while projecting to printable nodes, then render them or report the tree empty.
+            var nodes = roots?.Select(r => TreeRenderer.Project(r, depth ?? int.MaxValue, markedId)).ToList() ?? [];
+            var text = nodes.Count == 0 ? "(empty tree)" : TreeRenderer.Render(nodes);
+            if (markable && !nodes.Any(TreeRenderer.HasMark))
+                text += $"{Environment.NewLine}(the element at {point!.Value.X},{point.Value.Y} is hidden by the current filters)";
+            return new CliResult(text, new { roots = nodes });
         }));
         return command;
     }
@@ -70,21 +85,5 @@ internal static class TreeCommand
         if (node.ControlType is { } t && InteractiveTypes.Contains(t))
             return [node with { Children = children }];
         return children;
-    }
-
-    // Copies the node, dropping everything deeper than remaining levels below it.
-    internal static ElementSnapshot Truncate(ElementSnapshot node, int remaining)
-        => node with { Children = remaining == 0 ? [] : [.. node.Children.Select(c => Truncate(c, remaining - 1))] };
-
-    // Recursively prints a snapshot node and its children with depth-based indentation.
-    private static void Print(System.Text.StringBuilder sb, ElementSnapshot node, int depth)
-    {
-        var indent = new string(' ', depth * 2);
-        var type   = node.ControlType ?? node.ClassName ?? "?";
-        var name   = node.Name is { Length: > 0 } n ? $"\"{n}\"" : "(no name)";
-        var aid    = node.AutomationId is { Length: > 0 } a ? $"  [{a}]" : string.Empty;
-        sb.AppendLine($"{indent}{type}  {name}{aid}");
-        foreach (var child in node.Children)
-            Print(sb, child, depth + 1);
     }
 }

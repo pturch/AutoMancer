@@ -72,8 +72,9 @@ Every command is listed here under the group it belongs to, with a link to its s
 
 **[Looking at the UI](#looking-at-the-ui)**
 
-- [`find`](#find) — resolves one element and prints its properties
+- [`find`](#find) — resolves one element, by locator or screen point, and prints its properties
 - [`tree`](#tree) — prints the element tree
+- [`inspect`](#inspect) — follows the mouse and prints the element under it
 - [`screenshot`](#screenshot) — saves the window, or one element, as a PNG
 
 **[Acting on the app](#acting-on-the-app)**
@@ -179,11 +180,15 @@ These read the app and change nothing: one element's properties, the whole tree,
 `find` resolves one element and prints its properties, including a `runtimeLocator` you can reuse for as long as the element lives.
 
 ```
-automancer find --by <strategy> --value <text>
+automancer find --by <strategy> --value <text> [--details] [--suggest]
+automancer find --at <x,y | mouse> [--details] [--suggest]
 ```
 
-- `--by <strategy>` — how to look for the element: `name`, `id`, `class`, `control`, `runtime`, `path` or `xpath`; [Naming an element](#naming-an-element) explains what each one matches
+- `--by <strategy>` — how to look for the element: `name`, `id`, `class`, `control`, `runtime`, `path` or `xpath` (`automationid`, `classname`, `controltype` and `runtimeid` are accepted for the four that have longer names); [Naming an element](#naming-an-element) explains what each one matches
 - `--value <text>` — what to match, using that strategy
+- `--at <x,y | mouse>` — instead of `--by`/`--value`, takes whatever is at a screen point (physical pixels), or under the mouse pointer. It finds the app itself, so it needs no `--pid` or current target, and doesn't change the current target
+- `--details` — also reads the element's live value or text, the state of its Toggle, RangeValue, ExpandCollapse, SelectionItem, Grid, Scroll, Text, Window, Transform, Dock, Selection, Table, TableItem, GridItem and MultipleView patterns, and its process id, window handle, framework, focus state, access key, help text and flags, plus every control pattern it supports (`Supports:`). In `--json` these are under `properties`
+- `--suggest` — also prints the most stable `--by`/`--value` pair for the element. It reads the whole tree, so it takes longer
 
 It also takes `--within-by` and `--within-value`; see the [element options](#element-options) for more information on scoping.
 
@@ -198,9 +203,29 @@ ClassName:    RichEditD2DPT
 ResolvedVia:  uia3
 Id:           42.54798418
 Rect:         88, 173, 717x522
+Enabled:      True
+Offscreen:    False
 ```
 
-`ResolvedVia` says which provider found it, and `Id` is the runtime ID that `--by runtime` accepts.
+`ResolvedVia` says which provider found it, and `Id` is the runtime ID that `--by runtime` accepts. `Enabled` and `Offscreen` print `(unknown)` when the provider can't tell.
+
+With a point, no app window there exits with 3, and a window with no element there exits with 1.
+
+A point gives the element UI Automation itself reports there, which can be a parent of what you see. Window caption buttons are the usual case: over Windows Terminal's Close button it answers with the `TitleBar`, though `Close` is one of its children. To get at the child, use `tree --at` at the same point, which prints the children under the marked element.
+
+```
+> automancer find --at mouse --details --suggest
+Name:         Enable logging
+AutomationId: loggingCheck
+ControlType:  CheckBox
+...
+Value:        (no readable value)
+Pattern:      Toggle (ToggleState=Off)
+Suggested:    --by id --value "loggingCheck"
+Stability:    stable
+```
+
+If `--details` or `--suggest` can't read the element a second time (a menu that closed, or the window itself), it says `(unavailable: ...)` and the command still succeeds.
 
 ---
 
@@ -209,12 +234,13 @@ Rect:         88, 173, 717x522
 `tree` prints the element tree as an indented list, each node showing its control type, its name, and its automation ID in brackets. An app's tree can be massive, so narrow it with scope, interactive filter, and depth.
 
 ```
-automancer tree [--within-by <strategy> --within-value <text>] [--interactive-only] [--depth <n>]
+automancer tree [--at <x,y | mouse>] [--within-by <strategy> --within-value <text>] [--interactive-only] [--depth <n>]
 ```
 
+- `--at <x,y | mouse>` — prints the window at a screen point, with the element there marked `>>` (`"marked": true` in JSON). It needs no `--pid` or current target. If the filters below leave the marked element out, a last line says so
 - `--within-by <strategy>`, `--within-value <text>` — start the tree at one element instead of the window; see the [element options](#element-options)
 - `--interactive-only` — keeps just the controls a user could act on (buttons, edits, list items, menu items, tabs, documents and so on)
-- `--depth <n>` — stops n levels below each starting node; 0 means the starting nodes only
+- `--depth <n>` — stops n levels below each starting node; 0 means the starting nodes only. A `…` line (`"truncated": true` in JSON) marks a node whose children were left out
 
 For example:
 
@@ -227,6 +253,54 @@ Button  "Add New Tab"  [AddButton]
 MenuItem  "File"  [File]
 ...
 ```
+
+---
+
+### inspect
+
+`inspect` follows the mouse and prints whatever element is under it, until you press Ctrl+C. It's for people at a terminal: it has no `--json` and no `--pid`, since it needs no target. For one result in a script, use [`find --at`](#find) or [`tree --at`](#tree).
+
+```
+automancer inspect [--at <x,y>] [--overlay [--duration <time>]] [--details] [--suggest] [--record <path>] [--tui [--no-color]]
+```
+
+- `--at <x,y>` — holds at a screen point (physical pixels) instead of following the mouse. `--at mouse` is accepted but redundant, and says so
+- `--overlay` — draws a red frame on screen around the element, following the mouse, or held at `--at`. The frame never takes focus and clicks pass straight through it, so you can keep working underneath
+- `--duration <time>` — with `--overlay` and `--at` only: closes the frame and exits after that long (`2s`, `500ms`, `1m`) instead of waiting for Ctrl+C, for a quick "yes, that's the element" flash
+- `--details` — also reads the element's live value, the state of its Toggle, RangeValue, ExpandCollapse, SelectionItem, Grid, Scroll, Text, Window, Transform, Dock, Selection, Table, TableItem, GridItem and MultipleView patterns, and the same identity, focus and supported-pattern lines as `find --details`
+- `--suggest` — after the pointer rests on an element for about 300ms, also prints the most stable `--by`/`--value` pair for it. It reads the whole tree, so in a large app it takes a while; sweeping across controls triggers nothing
+- `--record <path>` — appends one line to the file for each element the pointer rests on for about 300ms, in the plain one-line form (with the suggested locator added when `--suggest` is set). Elements swept past on the way are not written, and the file is never truncated, so sessions accumulate
+
+- `--tui` — opens a full-screen view instead: the window's element tree on the left, the selected element's properties on the right, a status bar below. It follows the mouse until you press an arrow key. It needs an interactive terminal (it exits 2 when piped), can't be combined with `--duration`, and `--at x,y` starts it paused on that point's element. Keys:
+
+  | Key | Action |
+  |---|---|
+  | `↑` `↓` | move the selection through the visible nodes (and pause following) |
+  | `←` `→` | collapse / go to the parent; expand / go to the first child (and pause following) |
+  | `1` | resume or pause following the mouse (the only key that resumes it) |
+  | `2` | show or hide the red frame, on the pointer's element while following, else on the selected node |
+  | `3` | start or stop logging settled elements, to `--record <path>` or `inspect-session.log` |
+  | `4` | show or hide the details block: every row is always listed (value, three pattern rows `State:`/`Layout:`/`Other:`, process, focus, flags, help, status, supports), blank when the element has nothing there, so rows never pop in |
+  | `5` | show or hide the suggested locator, which appears once the selection has rested |
+  | `6` | turn colours on or off; off uses inverse and bold only. Starts off with `--no-color` or `NO_COLOR`, and pressing `6` turns colours on anyway |
+  | `/` | type `strategy=value` (such as `id=saveButton`) and Enter. It selects the first match and the status bar says whether the locator was unique (`unique match`) or how many it matched (`match 1 of 3, so not unique`) |
+  | `n` `N` | after a search, step to the next or previous match, wrapping round |
+  | `s` | save a PNG of the selected element in the current folder (`inspect-<name>-<time>.png`). The highlight frame is hidden for the capture, and it refuses if the terminal covers the element, because the capture reads real screen pixels |
+  | `q` `Esc` | quit |
+
+  `--no-color` (or the `NO_COLOR` environment variable) draws the TUI with no colours at all: the selected row and the lit toggles are shown in inverse video, and everything else is spelled out in words (`FOLLOWING`/`PAUSED`, `ON`/`off`, a `pointer` badge). Use it with a high-contrast theme or when colours are hard to tell apart.
+
+  Every key is drawn as a keycap, such as `[s] screenshot`, in the status bar's key legend and on the toggle chips (`[1] Follow ON`, `[2] Frame off`). On a narrow window the chips drop their names (`[1]ON`) and the legend drops its less important items, but `[?] help` and `[q] quit` always stay.
+
+  The selected row is marked `*` and the element under the pointer `>>`, so nothing depends on colour. While paused, moving the mouse to another window leaves the tree alone; press `1` to catch up. Plain `inspect` output (no `--tui`) stays the better choice with a screen reader.
+
+In a terminal it redraws one element block in place. When output is redirected, when a screen reader is running, or when the console can't be cleared, it prints one line per change instead:
+
+```
+Button  "Close"  [Close]  1506, 145, 60x37
+```
+
+It prints `(nothing under the cursor)` once on moving off every window, and `(window closed)` if a `--details` or `--suggest` read finds the window gone.
 
 ---
 
@@ -454,8 +528,8 @@ What each command puts in `data`:
 |---|---|
 | `launch` | `pid`, `path` |
 | `configure` | `target` (`pid`, `name`, `alive`, or `null`) and `settings` (each with a `value` and a `source`) |
-| `find` | `name`, `automationId`, `controlType`, `className`, `resolvedVia`, `id`, `rect`, `locator`, `scope`, `runtimeLocator` |
-| `tree` | `roots`, nested through `children`, with `id`, `name`, `automationId`, `className`, `controlType` and `boundingRect` on each node |
+| `find` | `name`, `automationId`, `controlType`, `className`, `resolvedVia`, `id`, `rect`, `isEnabled`, `isOffscreen`, `locator`, `scope`, `runtimeLocator`; `at` with `--at` (where `locator` and `scope` are `null`); `value` and `patterns` with `--details`; `suggested` with `--suggest`; `unavailable` if either couldn't be read |
+| `tree` | `roots`, nested through `children`, with `id`, `name`, `automationId`, `className`, `controlType` and `boundingRect` on each node, `truncated` where `--depth` cut it off, and `marked` on the element `--at` pointed to |
 | `click`, `hover`, `focus` | `clicked`, `hovered`, `focused` |
 | `type` | `typed`, the number of characters |
 | `key`, `hotkey` | `key`; or `chord`, `modifiers` and `keys` |

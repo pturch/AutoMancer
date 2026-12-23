@@ -62,4 +62,30 @@ internal static class CliTestHelper
             Console.SetError(originalError);
         }
     }
+
+    // Like RunAsync, but hands the command a token the test controls, for commands that run until cancelled.
+    internal static async Task<(string Stdout, string Stderr, int ExitCode)> RunUntilCancelledAsync(Command command, CancellationToken token, params string[] args)
+    {
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        Console.SetOut(stdout);
+        Console.SetError(stderr);
+        try
+        {
+            var root = new RootCommand();
+            root.Add(CliSession.JsonOption);
+            root.Add(CliSession.PidOption);
+            root.Add(CliSession.VerboseOption);
+            root.Add(command);
+            var exitCode = await root.Parse([command.Name, .. args]).InvokeAsync(cancellationToken: token);
+            return (stdout.ToString(), stderr.ToString(), exitCode);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+    }
 }

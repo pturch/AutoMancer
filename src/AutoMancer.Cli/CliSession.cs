@@ -60,6 +60,12 @@ public static class CliSession
     public static readonly Option<bool> VerboseOption =
         new("--verbose") { Description = "Show the engine's trace log on stderr.", Recursive = true };
 
+    // System.CommandLine's exit code for a run ended by Ctrl+C.
+    private const int InterruptedExitCode = 130;
+
+    // Set once a streaming command (inspect) is running, since Ctrl+C is how it is meant to end and the host reports 130 without waiting for the command to finish.
+    private static bool _streamingRunning;
+
     // Whether --verbose was given for the command now running; set once per invocation before the body runs.
     internal static bool Verbose { get; private set; }
 
@@ -87,7 +93,12 @@ public static class CliSession
             cts.Cancel();
         }
         Console.CancelKeyPress += OnCancelKey;
-        try { return await parseResult.InvokeAsync(cancellationToken: cts.Token); }
+        try
+        {
+            var exitCode = await parseResult.InvokeAsync(cancellationToken: cts.Token);
+            // Ctrl+C is how a streaming command is meant to end, so it is a clean exit; every other command keeps the host's 130.
+            return exitCode == InterruptedExitCode && _streamingRunning ? CliExitCode.Ok : exitCode;
+        }
         finally { Console.CancelKeyPress -= OnCancelKey; }
     }
 
@@ -126,18 +137,44 @@ public static class CliSession
         }
         catch (Exception ex)
         {
-            var (code, exitCode) = Map(ex);
-            var message = ex is WindowMinimizedError ? $"{ex.Message} Run 'automancer window --state normal' to restore it." : ex.Message;
-            var name = pr.CommandResult.Command.Name;
-            if (json)
-                Console.WriteLine(JsonSerializer.Serialize(
-                    new { ok = false, error = new { code, message, details = (ex as CliCheckException)?.Details } }, JsonOptions));
-            else
-                Console.Error.WriteLine(code == "error"
-                    ? $"{char.ToUpperInvariant(name[0])}{name[1..]} failed: {message}"
-                    : message);
-            return exitCode;
+            return ReportFailure(pr, ex, json);
         }
+    }
+
+    // Runs a command body that streams its own output and returns nothing; Ctrl+C is a normal exit 0, any other failure maps as in RunAsync.
+    public static async Task<int> RunStreamingAsync(ParseResult pr, CancellationToken token, Func<CancellationToken, Task> body)
+    {
+        Verbose = pr.GetValue(VerboseOption);
+        _streamingRunning = true;
+        try
+        {
+            await body(token);
+            return CliExitCode.Ok;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return CliExitCode.Ok;
+        }
+        catch (Exception ex)
+        {
+            return ReportFailure(pr, ex, json: false);
+        }
+    }
+
+    // Prints a failure as a JSON error object or a stderr line and returns its exit code.
+    private static int ReportFailure(ParseResult pr, Exception ex, bool json)
+    {
+        var (code, exitCode) = Map(ex);
+        var message = ex is WindowMinimizedError ? $"{ex.Message} Run 'automancer window --state normal' to restore it." : ex.Message;
+        var name = pr.CommandResult.Command.Name;
+        if (json)
+            Console.WriteLine(JsonSerializer.Serialize(
+                new { ok = false, error = new { code, message, details = (ex as CliCheckException)?.Details } }, JsonOptions));
+        else
+            Console.Error.WriteLine(code == "error"
+                ? $"{char.ToUpperInvariant(name[0])}{name[1..]} failed: {message}"
+                : message);
+        return exitCode;
     }
 
     // Resolves the target PID (--pid, else the current target) and hands it to the body; the body attaches via AttachAsync after any argument validation.
@@ -145,7 +182,7 @@ public static class CliSession
         => RunAsync(pr, token, ct => body(ResolveTarget(pr), ct));
 
     // Picks the PID to act on: --pid if given, else the saved current target, which must still be the same running process.
-    private static int ResolveTarget(ParseResult pr)
+    internal static int ResolveTarget(ParseResult pr)
     {
         if (pr.GetValue(PidOption) is { } pid)
             return pid;
@@ -173,6 +210,21 @@ public static class CliSession
         catch (AppLaunchError ex)
         {
             throw new TargetNotFoundException($"{ex.Message} Pass the PID of the process that owns the window; 'automancer launch' prints it.", ex);
+        }
+    }
+
+    // The same non-owning attach for one exact window, as found at a screen point.
+    public static async Task<App> AttachAsync(IntPtr window, CancellationToken ct, int? implicitWaitMs = null)
+    {
+        try
+        {
+            var options = CliState.Load().Settings.ToAppOptions(implicitWaitMs, verbose: Verbose);
+            var owner = await App.AttachByWindowAsync(window, options, ct);
+            return owner.WithOptions(options);
+        }
+        catch (AppLaunchError ex)
+        {
+            throw new TargetNotFoundException(ex.Message, ex);
         }
     }
 

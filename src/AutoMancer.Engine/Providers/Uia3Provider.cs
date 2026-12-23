@@ -400,6 +400,13 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
         catch (COMException) { return null; }
     }
 
+    // Returns whatever element sits at a physical screen point anywhere on the desktop; null if UIA can't resolve one.
+    public Task<ElementHandle?> ElementFromPointAsync(int x, int y, CancellationToken ct = default) => Task.Run(() =>
+    {
+        try { return Wrap(Automation.ElementFromPoint(new tagPOINT { x = x, y = y })); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { return null; }
+    }, ct);
+
     // ---- Private helpers ----
 
     private static readonly Uia3Operator _op = new();
@@ -447,5 +454,5 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
     private static string GetRuntimeId(IUIAutomationElement element) => string.Join(".", element.GetRuntimeId());
 
     // Converts a UIA tagRECT into AutoMancer's Rect struct.
-    private static Rect ToRect(tagRECT rect) => new(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    internal static Rect ToRect(tagRECT rect) => new(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
 }

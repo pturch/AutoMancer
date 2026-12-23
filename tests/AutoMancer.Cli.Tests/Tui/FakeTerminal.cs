@@ -68,7 +68,8 @@ internal sealed class FakeTerminal : ITuiTerminal
     public void Draw(IRenderable view, int viewWidth, int viewHeight, int caretX, int caretY)
     {
         var writer = new StringWriter();
-        var console = AnsiConsole.Create(new AnsiConsoleSettings { Ansi = AnsiSupport.No, ColorSystem = ColorSystemSupport.NoColors, Out = new AnsiConsoleOutput(writer), Interactive = InteractionSupport.No });
+        // Without the default enrichers, since under CI (GITHUB_ACTIONS) Spectre turns colour codes back on whatever the settings say.
+        var console = AnsiConsole.Create(new AnsiConsoleSettings { Ansi = AnsiSupport.No, ColorSystem = ColorSystemSupport.NoColors, Out = new AnsiConsoleOutput(writer), Interactive = InteractionSupport.No, Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false } });
         console.Profile.Width = viewWidth;
         console.Profile.Height = viewHeight;
         console.Profile.Capabilities.Unicode = true;

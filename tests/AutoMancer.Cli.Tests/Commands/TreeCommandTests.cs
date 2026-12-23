@@ -19,7 +19,6 @@ public sealed class TreeCommandTests
 
     // A point beyond every monitor has no app window.
     [Fact]
-    [Trait("Category", "Integration")] // asks the real desktop what is at a point
     public async Task Tree_NoAppAtPoint_ExitsTargetNotFound()
     {
         var (_, _, exitCode) = await CliTestHelper.RunAsync(TreeCommand.Build(), "--at", "-100000,-100000");

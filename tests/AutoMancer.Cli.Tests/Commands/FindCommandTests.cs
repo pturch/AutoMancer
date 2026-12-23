@@ -6,6 +6,7 @@ using AutoMancer.Engine.Diagnostics;
 
 namespace AutoMancer.Cli.Tests.Commands;
 
+// Tests the find command's arguments, point lookup and output.
 public sealed class FindCommandTests
 {
     // Every recognized --by strategy maps to the matching Locator with the given value carried through unchanged.
@@ -79,6 +80,7 @@ public sealed class FindCommandTests
 
     // A point beyond every monitor has no app window, which reports like any other missing target.
     [Fact]
+    [Trait("Category", "Integration")] // asks the real desktop what is at a point
     public async Task Find_NoAppAtPoint_ExitsTargetNotFound()
     {
         var (_, stderr, exitCode) = await CliTestHelper.RunAsync(FindCommand.Build(), "--at", "-100000,-100000");

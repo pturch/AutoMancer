@@ -3,6 +3,7 @@ using AutoMancer.Cli.Commands;
 
 namespace AutoMancer.Cli.Tests.Commands;
 
+// Tests the tree command's arguments and output.
 public sealed class TreeCommandTests
 {
     // --at supplies its own app, so --pid with it is refused, as is a malformed point.
@@ -18,6 +19,7 @@ public sealed class TreeCommandTests
 
     // A point beyond every monitor has no app window.
     [Fact]
+    [Trait("Category", "Integration")] // asks the real desktop what is at a point
     public async Task Tree_NoAppAtPoint_ExitsTargetNotFound()
     {
         var (_, _, exitCode) = await CliTestHelper.RunAsync(TreeCommand.Build(), "--at", "-100000,-100000");

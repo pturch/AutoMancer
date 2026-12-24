@@ -23,6 +23,7 @@ internal static class InspectCommand
     // Test seam: replaces the 300ms dwell wait so tests don't sleep.
     internal static Func<CancellationToken, Task>? DwellDelay { get; set; }
 
+    // Win32 SystemParametersInfo, used here to ask whether a screen reader is running.
     [DllImport("user32.dll")]
     private static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint winIni);
 
@@ -119,6 +120,9 @@ internal static class InspectCommand
 
             var recorder = record is null && !suggest ? null : new DwellRecorder(SettledAsync, ct, DwellDelay);
 
+            // Cancelled by the display worker if it faults, so the tracker doesn't run on with nothing printing.
+            using var stopSource = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var stop = stopSource.Token;
             var tracker = TrackerFactory(pinned);
             tracker.WindowChanged += w => window = w;
             // The display runs on its own worker so a slow read (attaching to a big window) never holds up the tracker, or the frame that follows it. A redraw only wants the latest element; plain output keeps every line.
@@ -138,13 +142,18 @@ internal static class InspectCommand
                         await ShowAsync(el, shownWindow);
                 }
                 catch (OperationCanceledException) { }
+                catch (Exception)
+                {
+                    stopSource.Cancel();
+                    throw;
+                }
             });
             try
             {
                 if (overlay)
                     await RunWithOverlayAsync();
                 else
-                    await tracker.RunAsync(ct);
+                    await tracker.RunAsync(stop);
             }
             finally
             {
@@ -157,7 +166,7 @@ internal static class InspectCommand
             async Task RunWithOverlayAsync()
             {
                 using var limit = duration is { } span ? new CancellationTokenSource(span) : null;
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, limit?.Token ?? default);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, limit?.Token ?? default);
                 if (pinned is not { } at)
                 {
                     HighlightOverlay.Run(tracker, linked.Token);
@@ -174,16 +183,24 @@ internal static class InspectCommand
             // Runs once the pointer has rested on an element: prints its suggested locator and appends the record line, each only if asked for.
             async Task SettledAsync(ElementHandle el, CancellationToken lifetime)
             {
-                var entry = DetailFormatter.Line(ElementDetail.From(el));
-                if (suggest)
+                // Nothing awaits a dwell, so a failure is reported here or it vanishes with the unobserved task.
+                try
                 {
-                    var (suggestion, note) = await ElementReads.SuggestAsync(window, el, lifetime);
-                    Console.WriteLine(note switch { null => DetailFormatter.Suggested(suggestion), ElementReads.WindowClosed => note, _ => $"Suggested:    {note}" });
-                    if (suggestion is not null)
-                        entry += "  " + DetailFormatter.Pair(suggestion);
+                    var entry = DetailFormatter.Line(ElementDetail.From(el));
+                    if (suggest)
+                    {
+                        var (suggestion, note) = await ElementReads.SuggestAsync(window, el, lifetime);
+                        Console.WriteLine(note switch { null => DetailFormatter.Suggested(suggestion), ElementReads.WindowClosed => note, _ => $"Suggested:    {note}" });
+                        if (suggestion is not null)
+                            entry += "  " + DetailFormatter.Pair(suggestion);
+                    }
+                    if (record is not null)
+                        await File.AppendAllTextAsync(record, entry + Environment.NewLine, lifetime);
                 }
-                if (record is not null)
-                    await File.AppendAllTextAsync(record, entry + Environment.NewLine, lifetime);
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Console.Error.WriteLine($"inspect: could not record or suggest for this element: {ex.Message}");
+                }
             }
 
             // Prints what is under the pointer, redrawing the screen unless output is plain.

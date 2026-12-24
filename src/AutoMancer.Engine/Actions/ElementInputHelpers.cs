@@ -48,7 +48,7 @@ internal static class ElementInputHelpers
                 _ => false,
             };
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ElementNotAvailableException) { return false; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ElementNotAvailableException or TimeoutException) { return false; }
     }
 
     // Builds the StaleElementError every stale-detection site raises for element; label names its role in the message (e.g. "Scope element").
@@ -65,7 +65,7 @@ internal static class ElementInputHelpers
             else if (scope.NativeHandle is AutomationElement uia2) _ = uia2.Current.NativeWindowHandle;
             else return; // Win32 hwnds are checked before the search instead (Win32Provider.ValidScopeHandle), since a recycled hwnd returns another window's matches, not empty.
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ElementNotAvailableException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ElementNotAvailableException or TimeoutException)
         {
             // Any other failure of the probe itself counts as not gone.
             if (IsStaleFailure(ex, scope)) throw Stale(scope, searchFailure, "Scope element");
@@ -135,7 +135,7 @@ internal static class ElementInputHelpers
         {
             throw Stale(element, ex);
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or TimeoutException)
         {
             // Some UIA elements (e.g. split-button MenuItems observed against VLC) throw or time out on reads even though they're still present; log and act on the find-time values rather than failing the action.
             element.Logger?.Warn("Live state read failed, using find-time state", new { elementId = element.Id, error = ex.Message });
@@ -176,7 +176,7 @@ internal static class ElementInputHelpers
             {
                 throw Stale(element, ex);
             }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or ElementNotAvailableException)
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ElementNotAvailableException or TimeoutException)
             {
                 // Same tolerance as uia3 above for an element that fails this one read without being gone.
                 element.Logger?.Warn("Current.NativeWindowHandle failed", new { elementId = element.Id, error = ex.Message });
@@ -381,7 +381,7 @@ internal static class ElementInputHelpers
         {
             throw Stale(element, ex);
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ElementNotAvailableException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ElementNotAvailableException or TimeoutException)
         {
             // Same tolerance as ReadState; the cross-window half is skipped and the uia3 hit-test (if any) decides.
             element.Logger?.Warn("Owning window read failed, skipping cross-window check", new { elementId = element.Id, error = ex.Message });

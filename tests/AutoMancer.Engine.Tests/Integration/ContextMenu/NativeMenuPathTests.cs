@@ -64,6 +64,19 @@ public sealed class NativeMenuPathTests(ContextMenuHostFixture host) : IClassFix
         await native.CloseAsync();
     }
 
+    // A native menu item is found again by its own Id, and only that item.
+    [Fact]
+    public async Task FindByRuntimeId_NativeMenuItem_FindsTheSameItem()
+    {
+        var native = await OpenNativePathAsync(host.App);
+        var item = await native.FindAsync(Locator.ByName("Charlie"));
+
+        var again = Assert.Single(await native.FindAllAsync(Locator.ByRuntimeId(item.Id)));
+
+        await native.CloseAsync();
+        Assert.Equal("Charlie", again.Name);
+    }
+
     // A click through the HMENU path delivers the command.
     [Fact]
     public async Task Click_DeliversCommand()

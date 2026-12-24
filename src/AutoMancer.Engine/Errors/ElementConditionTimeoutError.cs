@@ -9,9 +9,9 @@ public sealed class ElementConditionTimeoutError : Exception
     public Locator Locator { get; }
     public int ElapsedMs { get; }
 
-    // Thrown by ElementResolver after the implicit wait expires with the wait condition still unsatisfied.
-    public ElementConditionTimeoutError(Locator locator, int elapsedMs)
-        : base($"Wait condition not met: {locator.Strategy}={locator.Value} after {elapsedMs}ms")
+    // Thrown by ElementResolver after the implicit wait expires with the wait condition still unsatisfied; hint, if given, is appended to explain a likely cause.
+    public ElementConditionTimeoutError(Locator locator, int elapsedMs, string? hint = null)
+        : base($"Wait condition not met: {locator.Strategy}={locator.Value} after {elapsedMs}ms{(hint is null ? "" : $". {hint}")}")
     {
         Locator = locator;
         ElapsedMs = elapsedMs;

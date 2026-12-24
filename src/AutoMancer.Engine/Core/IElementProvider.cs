@@ -12,7 +12,7 @@ public sealed record ElementSnapshot(
     IReadOnlyList<ElementSnapshot> Children
 );
 
-// The contract every automation backend (UIA3, UIA2, Win32, Visual, ...) implements to find elements and snapshot the tree.
+// The contract every automation backend (UIA3, UIA2, Win32, Visual, ...) implements to find elements and snapshot the tree; a search that ran out of time throws TimeoutException, since null/empty means it finished and found nothing.
 public interface IElementProvider
 {
     string ProviderName { get; }

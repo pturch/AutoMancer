@@ -71,4 +71,16 @@ public sealed class GridActionTests
 
         Assert.Null(await GridAction.GetCellAsync(Uia3Grid(pattern.Object), 0, 0));
     }
+
+    // A cell that times out while being read is an error, not null, which would say the grid has no such cell.
+    [Fact]
+    public async Task GetCellAsync_CellTimesOut_Throws()
+    {
+        var cell = new Mock<IUIAutomationElement>();
+        cell.Setup(e => e.GetRuntimeId()).Throws(new System.Runtime.InteropServices.COMException("Operation timed out.", unchecked((int)0x80131505)));
+        var pattern = new Mock<IUIAutomationGridPattern>();
+        pattern.Setup(p => p.GetItem(2, 1)).Returns(cell.Object);
+
+        await Assert.ThrowsAsync<System.Runtime.InteropServices.COMException>(() => GridAction.GetCellAsync(Uia3Grid(pattern.Object), 2, 1));
+    }
 }

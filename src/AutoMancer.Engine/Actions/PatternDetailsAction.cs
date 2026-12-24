@@ -74,8 +74,15 @@ public static class PatternDetailsAction
             more.Add(ScrollDetail(scroll.CurrentHorizontalScrollPercent, scroll.CurrentVerticalScrollPercent, scroll.CurrentHorizontallyScrollable != 0, scroll.CurrentVerticallyScrollable != 0));
         if (el.GetCurrentPattern(UIA_PatternIds.UIA_TextPatternId) is IUIAutomationTextPattern text)
         {
-            var selection = text.GetSelection();
-            more.Add(TextDetail(Short(text.SupportedTextSelection), Enumerable.Range(0, selection?.Length ?? 0).Select(i => selection!.GetElement(i).GetText(SelectionCap))));
+            var support = text.SupportedTextSelection;
+            var selected = new List<string>();
+            // A provider with no selection support throws from GetSelection, so it isn't asked.
+            if (support != Interop.UIAutomationClient.SupportedTextSelection.SupportedTextSelection_None && text.GetSelection() is { } ranges)
+            {
+                for (var i = 0; i < ranges.Length; i++)
+                    selected.Add(ranges.GetElement(i).GetText(SelectionCap));
+            }
+            more.Add(TextDetail(Short(support), selected));
         }
         if (el.GetCurrentPattern(UIA_PatternIds.UIA_WindowPatternId) is IUIAutomationWindowPattern window)
             more.Add(WindowDetail(Short(window.CurrentWindowVisualState), Short(window.CurrentWindowInteractionState), window.CurrentCanMaximize != 0, window.CurrentCanMinimize != 0, window.CurrentIsModal != 0, window.CurrentIsTopmost != 0));
@@ -106,7 +113,18 @@ public static class PatternDetailsAction
             more.Add(ScrollDetail(s.HorizontalScrollPercent, s.VerticalScrollPercent, s.HorizontallyScrollable, s.VerticallyScrollable));
         }
         if (el.TryGetCurrentPattern(TextPattern.Pattern, out var text))
-            more.Add(TextDetail(((TextPattern)text).SupportedTextSelection.ToString(), ((TextPattern)text).GetSelection().Select(r => r.GetText(SelectionCap))));
+        {
+            var textPattern = (TextPattern)text;
+            var support = textPattern.SupportedTextSelection;
+            var selected = new List<string>();
+            // A provider with no selection support throws from GetSelection, so it isn't asked.
+            if (support != System.Windows.Automation.SupportedTextSelection.None)
+            {
+                foreach (var range in textPattern.GetSelection())
+                    selected.Add(range.GetText(SelectionCap));
+            }
+            more.Add(TextDetail(support.ToString(), selected));
+        }
         if (el.TryGetCurrentPattern(WindowPattern.Pattern, out var window))
         {
             var w = ((WindowPattern)window).Current;

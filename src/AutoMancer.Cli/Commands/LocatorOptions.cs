@@ -13,9 +13,23 @@ internal sealed record ScopedLocator(Locator Target, Locator? Scope)
     public Task<ElementHandle> FindAsync(App app, CancellationToken ct)
         => Scope is null ? app.FindAsync(Target, ct) : app.FindScopedAsync(Target, Scope, ct);
 
-    // Counts the matches, inside the scope when there is one.
-    public async Task<int> CountAsync(App app, CancellationToken ct)
-        => (Scope is null ? await app.FindAllAsync(Target, ct) : await app.FindAllScopedAsync(Target, Scope, ct)).Count;
+    // Counts the matches, inside the scope when there is one; null when the search timed out before finding any.
+    public async Task<int?> CountAsync(App app, CancellationToken ct)
+    {
+        try
+        {
+            // A single look with no waiting: 'assert' runs its checks again until its own --timeout, so waiting here too would double up.
+            var matches = Scope is null
+                ? await app.FindAllAsync(Target, ct)
+                : await app.FindAllScopedAsync(Target, Scope, ct);
+            return matches.Count;
+        }
+        catch (TimeoutException)
+        {
+            // Not 0: the search never finished, so there may be matches, and 0 would let "count=0" or "!exists" pass on a slow app.
+            return null;
+        }
+    }
 
     // The locator to hand an action: the plain one when unscoped, otherwise the runtime-ID locator of the scoped match, since the engine's actions take no scope.
     public async Task<Locator> ResolveAsync(App app, CancellationToken ct)

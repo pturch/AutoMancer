@@ -80,8 +80,14 @@ public sealed class FindByScrollingTests
         public Task<ElementHandle?> FindParentAsync(ElementHandle element, AppSession session, CancellationToken ct = default) =>
             Task.FromResult<ElementHandle?>(null);
 
-        public Task<IReadOnlyList<ElementSnapshot>> SnapshotTreeAsync(AppSession session, CancellationToken ct = default) =>
-            Task.FromResult((IReadOnlyList<ElementSnapshot>)Array.Empty<ElementSnapshot>());
+        // How many times a tree snapshot was taken, which ElementNotFoundError's closest-match hint costs.
+        public int Snapshots { get; private set; }
+
+        public Task<IReadOnlyList<ElementSnapshot>> SnapshotTreeAsync(AppSession session, CancellationToken ct = default)
+        {
+            Snapshots++;
+            return Task.FromResult((IReadOnlyList<ElementSnapshot>)Array.Empty<ElementSnapshot>());
+        }
     }
 
     // A container whose ScrollPattern always reports the same percentage, so two consecutive scrolls read as a stall.
@@ -274,5 +280,20 @@ public sealed class FindByScrollingTests
 
         Assert.Same(container, ex.Element);
         Assert.Equal(1, provider.ContainerFinds);
+    }
+
+    // Only the final attempt builds the not-found diagnostics: each scroll step's single-pass miss used to snapshot the whole tree (and, with AnnotateFailureScreenshots, save a PNG) for an error the loop just swallows.
+    [Fact]
+    public async Task FindByScrollingCoreAsync_ItemNeverRevealed_SnapshotsOnlyForTheFinalAttempt()
+    {
+        var provider = new FakeRevealProvider(new ElementHandle("row-x", "fake", new object()), revealAfterScrolls: 999);
+        var container = new ElementHandle("list", "fake", new object()) { Name = "List" };
+        provider.NextContainer = () => container;
+        var app = BuildApp(provider);
+
+        await Assert.ThrowsAsync<ElementNotFoundError>(() =>
+            app.FindByScrollingCoreAsync(ListLocator, Locator.ByName("Row X"), maxScrolls: 5, (_, _) => Task.CompletedTask, CancellationToken.None));
+
+        Assert.Equal(1, provider.Snapshots);
     }
 }

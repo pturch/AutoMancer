@@ -54,7 +54,7 @@ internal static class DetailFormatter
         var shown = properties is { } props ? PropertyLines(props).ToList() : [];
         var lines = new List<string> { Row("Value:", value is null ? (patterns is null ? "" : "(no readable value)") : maxValue is { } max ? Compact(value, max) : value) };
         foreach (var (label, names) in PatternRows)
-            lines.Add(Row(label, string.Join("  ", (patterns ?? []).Where(p => names.Contains(p.Name)).Select(p => FormattableString.Invariant($"{p.Name}({string.Join(", ", p.Values.Select(v => $"{v.Key}={v.Value}"))})")))));
+            lines.Add(Row(label, string.Join("  ", (patterns ?? []).Where(p => names.Contains(p.Name)).Select(p => FormattableString.Invariant($"{p.Name}({string.Join(", ", p.Values.Select(v => FormattableString.Invariant($"{v.Key}={v.Value}")))})")))));
         foreach (var label in PropertyRows)
             lines.Add(shown.FirstOrDefault(l => l.StartsWith(label, StringComparison.Ordinal)) ?? Row(label, ""));
         return string.Join(Environment.NewLine, lines);
@@ -101,8 +101,12 @@ internal static class DetailFormatter
             $"Suggested:    {Pair(suggestion)}",
             $"Stability:    {(suggestion.IsStable ? "stable" : "unstable: depends on the rest of the tree staying as it is")}");
 
-    // The suggestion as a --by/--value pair.
-    internal static string Pair(LocatorSuggestion suggestion) => $"--by {StrategyName(suggestion.Locator.Strategy)} --value \"{suggestion.Locator.Value}\"";
+    // The suggestion as a --by/--value pair; quotes and the backslashes before them are escaped the way Windows command lines read them, so the value pastes back as itself.
+    internal static string Pair(LocatorSuggestion suggestion)
+    {
+        var escaped = System.Text.RegularExpressions.Regex.Replace(suggestion.Locator.Value, @"(\\*)(""|$)", m => m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Value == "\"" ? "\\\"" : ""));
+        return $"--by {StrategyName(suggestion.Locator.Strategy)} --value \"{escaped}\"";
+    }
 
     // The --by name for a strategy the suggester can produce.
     internal static string StrategyName(LocatorStrategy strategy) => strategy switch

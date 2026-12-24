@@ -2,7 +2,9 @@
 using AutoMancer.Cli.Commands;
 using AutoMancer.Engine;
 using AutoMancer.Engine.Actions;
+using System.Globalization;
 using AutoMancer.Engine.Core;
+using AutoMancer.Engine.Diagnostics;
 
 namespace AutoMancer.Cli.Tests.Commands;
 
@@ -468,5 +470,123 @@ public sealed class InspectCommandTests : IDisposable
 
         Assert.DoesNotContain("window closed", swept);
         Assert.Contains("(window closed)", rested);
+    }
+
+    // A TextWriter whose every write fails, standing in for a console that went away.
+    private sealed class BrokenWriter : TextWriter
+    {
+        // The encoding is never used; nothing is ever written.
+        public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+
+        // Fails the write.
+        public override void Write(char value) => throw new IOException("console gone");
+
+        // Fails the write.
+        public override void Write(string? value) => throw new IOException("console gone");
+
+        // Fails the write.
+        public override void WriteLine(string? value) => throw new IOException("console gone");
+    }
+
+    // A failure while printing stops the tracker and fails the command with the error, instead of freezing the output until Ctrl+C.
+    [Fact]
+    public async Task Inspect_DisplayFails_StopsTheCommandAndReportsTheError()
+    {
+        InspectCommand.ForcePlainOutput = true;
+        InspectCommand.TrackerFactory = _ =>
+        {
+            Console.SetOut(new BrokenWriter());
+            return new HoverTracker(getCursor: () => (0, 0), getWindow: (_, _) => 10, getProcessId: _ => 1,
+                resolveElement: (_, _, _) => Task.FromResult<ElementHandle?>(Handle("a")), delay: ct => Task.Delay(Timeout.Infinite, ct));
+        };
+        using var safety = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var (_, stderr, exit) = await CliTestHelper.RunUntilCancelledAsync(InspectCommand.Build(), safety.Token);
+
+        Assert.False(safety.IsCancellationRequested, "The tracker was left running after the display failed.");
+        Assert.Equal(CliExitCode.Error, exit);
+        Assert.Contains("console gone", stderr);
+    }
+
+    // A record file that can't be written to after the start is reported on stderr, and the command carries on.
+    [Fact]
+    public async Task Inspect_RecordWriteFails_IsReportedAndTheCommandContinues()
+    {
+        InspectCommand.ForcePlainOutput = true;
+        FileStream? lockFile = null;
+        // Takes the file exclusively the moment the first dwell completes, so its append fails.
+        InspectCommand.DwellDelay = _ =>
+        {
+            lockFile ??= new FileStream(_recordPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return Task.CompletedTask;
+        };
+        // Console.Error can't be read back while the command runs, so the test swaps in a writer it can poll.
+        var errors = new StringWriter();
+        var (cts, make) = Script(() => WaitForAsync(() => errors.ToString().Contains("could not record")), "a");
+        InspectCommand.TrackerFactory = pinned => { Console.SetError(errors); return make(pinned); };
+        try
+        {
+            var (_, _, exit) = await CliTestHelper.RunUntilCancelledAsync(InspectCommand.Build(), cts.Token, "--record", _recordPath);
+
+            Assert.Equal(0, exit);
+            Assert.Contains("could not record or suggest", errors.ToString());
+        }
+        finally { lockFile?.Dispose(); }
+    }
+
+    // A change that lands after Stop starts no dwell, and Start makes the recorder live again.
+    [Fact]
+    public async Task DwellRecorder_ChangedAfterStop_StartsNoDwell()
+    {
+        var dwelled = new List<string>();
+        var recorder = new DwellRecorder((el, _) => { dwelled.Add(el.Id); return Task.CompletedTask; }, CancellationToken.None, _ => Task.CompletedTask);
+        await using var stepped = new SteppedTracker();
+        recorder.Start(stepped.Tracker);
+        recorder.Stop();
+
+        await recorder.Changed(Handle("late"));
+
+        Assert.Empty(dwelled);
+        recorder.Start(stepped.Tracker);
+        await recorder.Changed(Handle("again"));
+        Assert.Equal(["again"], dwelled);
+    }
+
+    // Changes from one thread racing Stop and Start from another never throw, and nothing is left running afterwards.
+    [Fact]
+    public async Task DwellRecorder_ChangedRacingStopAndStart_NeverThrows()
+    {
+        var recorder = new DwellRecorder((_, _) => Task.CompletedTask, CancellationToken.None, ct => Task.Delay(1, ct));
+        await using var stepped = new SteppedTracker();
+        var element = Handle("a");
+
+        var changes = Task.Run(() => { for (var i = 0; i < 2000; i++) _ = recorder.Changed(element); });
+        var toggles = Task.Run(() => { for (var i = 0; i < 2000; i++) { recorder.Start(stepped.Tracker); recorder.Stop(); } });
+
+        await Task.WhenAll(changes, toggles).WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    // Quotes in a suggested value, and backslashes before them or at the end, are escaped so the pair pastes back as the same value.
+    [Theory]
+    [InlineData("plain", "plain")]
+    [InlineData("Say \"Hi\"", "Say \\\"Hi\\\"")]
+    [InlineData("C:\\dir\\", "C:\\dir\\\\")]
+    [InlineData("a\\\"b", "a\\\\\\\"b")]
+    public void Pair_EscapesQuotesAndTrailingBackslashes(string value, string escaped)
+        => Assert.Equal($"--by name --value \"{escaped}\"", DetailFormatter.Pair(new LocatorSuggestion(Locator.ByName(value), true)));
+
+    // Numbers print the same in the fixed details block whatever the machine's culture, matching the plain details.
+    [Fact]
+    public void FixedDetails_FormatsNumbersInvariantly()
+    {
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+        try
+        {
+            var text = DetailFormatter.FixedDetails("v", [new PatternDetail("RangeValue", [new("Value", 12.5)])], 200, null);
+
+            Assert.Contains("RangeValue(Value=12.5)", text);
+        }
+        finally { CultureInfo.CurrentCulture = culture; }
     }
 }

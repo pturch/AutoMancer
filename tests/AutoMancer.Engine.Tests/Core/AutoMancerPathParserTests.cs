@@ -65,4 +65,26 @@ public sealed class AutoMancerPathParserTests
         Assert.Null(segments[1].Name);
         Assert.Null(segments[1].Index);
     }
+
+    // A ">" inside a quoted name is part of the name, not a segment break; the parser used to split on every ">" and reject a wizard's "Next >" button.
+    [Fact]
+    public void QuotedNameContainingGreaterThan_StaysOneSegment()
+    {
+        var segments = AutoMancerPathParser.Parse("Window > Button[\"Next >\"] > Text");
+
+        Assert.Equal(3, segments.Count);
+        Assert.Equal("Next >", segments[1].Name);
+        Assert.Equal("Text", segments[2].ControlType);
+    }
+
+    // \" puts a quote in a name and \\ a backslash, while any other backslash stays literal, so a name like C:\temp keeps working.
+    [Fact]
+    public void EscapedQuoteAndBackslash_AreUnescaped_OtherBackslashesKept()
+    {
+        var segments = AutoMancerPathParser.Parse("Window > Button[\"Say \\\"Hi\\\" > now\"] > Text[\"C:\\temp \\\\ x\"]");
+
+        Assert.Equal(3, segments.Count);
+        Assert.Equal("Say \"Hi\" > now", segments[1].Name);
+        Assert.Equal("C:\\temp \\ x", segments[2].Name);
+    }
 }

@@ -159,7 +159,7 @@ A `Locator` is how you address an element. Every element-resolving operation, in
 | Automation ID | `Locator.ByAutomationId` | `id` | Developer-assigned automation ID — stable across relaunches | Exact |
 | Class name | `Locator.ByClassName` | `class` | Win32 window class name (e.g. `Edit`, `Button`) | Exact |
 | Control type | `Locator.ByControlType` | `control` | UIA semantic control type (e.g. `Button`, `Edit`), regardless of Win32 class | Exact |
-| Runtime ID | `Locator.ByRuntimeId` | `runtime` | Re-finds an element you've already seen, by its dotted `ElementHandle.Id` (e.g. `"42.333896.3.1"`) | Exact |
+| Runtime ID | `Locator.ByRuntimeId` | `runtime` | Re-finds an element you've already seen, by its `ElementHandle.Id` (e.g. `"42.333896.3.1"`, or `"hwnd:…"` for one the `win32` provider found) | Exact |
 | Path | `Locator.ByPath` | `path` | Position in the tree, level by level — see [Path locators](#path-locators) | Segment-by-segment |
 | XPath | `Locator.ByXPath` | `xpath` | XPath evaluated against the UIA tree — see [XPath locators](#xpath-locators) | XPath 1.0 |
 
@@ -189,9 +189,45 @@ Apps rebuild their UI all the time. Lists frequently re-render, dialogs close an
 
 Pass locators wherever you can (especially for scopes), and hold a handle only when you specifically want that one element. To pass a handle where a locator is expected, wrap it in `Locator.ByRuntimeId(handle.Id)`. That locator only ever matches that exact element, so if the element is gone it won't follow a replacement; you'll get `ElementNotFoundError` once the implicit wait runs out.
 
+### What Waits and What Doesn't:
+
+Most calls keep looking until the implicit wait (`AppOptions.ImplicitWaitMs`) runs out. A few look only once:
+
+| Call | Waits? | If it doesn't work out |
+|---|---|---|
+| `FindAsync`, `FindScopedAsync`, and actions such as `ClickAsync` | Yes | `ElementNotFoundError` |
+| `WaitForAsync` | Yes, until your condition holds | `ElementConditionTimeoutError` |
+| `WaitUntilGoneAsync` | Yes, until a complete search doesn't find it | `ElementStillPresentError` |
+| `FindAllAsync`, `FindAllScopedAsync` | No, returns what's there right now | An empty list, or `TimeoutException` (see below) |
+| `Locator.Near` | Waits for the anchor, then looks for the target once | `ElementNotFoundError` |
+
+To wait for a number of matches, use `Expect(app, locator).ToHaveCountAsync(n)`.
+
+**When a search times out.** A slow app can make Windows give up on a search before it finishes, which doesn't tell you whether the element is there. The waiting calls try again until the implicit wait runs out, and their error says so if the last search timed out. `FindAllAsync` has no wait to fall back on, so it throws `TimeoutException` if it found nothing and a search timed out. You never get an empty list because of a timeout. A list that isn't empty can still be short: a match that times out while being read is left out, so the rest aren't lost. `ToHaveCountAsync` counts that same list, so on a slow app it can count too few.
+
+The app can also time out after an element is found, while its details are being read. You still get the element, with `ReadTimedOut` set to true and the details that weren't read left blank, so check it before trusting something like `IsEnabled == false`. `WaitForAsync` never accepts such an element; it looks again.
+
+The implicit wait isn't a hard limit: a search that has already started can't be interrupted, so a call can run past it when the app is slow to answer.
+
+### Relative Locators:
+
+`Locator.Near` finds an element by where it is relative to another one, the anchor. It's useful for a control with no name or automation ID of its own.
+
+```csharp
+// The closest element to the right of the "Username" label, at most 200 pixels away
+var field = Locator.Near(Locator.ByName("Username"), SpatialDirection.RightOf, maxDistancePx: 200);
+await app.ClickAsync(field);
+```
+
+- The direction is `Above`, `Below`, `LeftOf`, `RightOf` or `Near` (any direction).
+- The target is looked for only once, so if the window is still opening or moving, call `await app.WaitForVisualStableAsync()` first.
+- Both elements need a size on screen, which collapsed and offscreen elements often don't have. A target with no size is skipped, and an anchor with no size raises `ElementNotFoundError`.
+- Use it to find or act on a single element. `FindAllAsync`, `WaitForAsync`, `WaitUntilGoneAsync` and the `Expect` checks built on them don't support it and throw `NotSupportedException`. For those, find the element first and pass `Locator.ByRuntimeId(element.Id)`.
+- `FindScopedAsync` ignores the scope when the target is a relative locator, and searches the whole window. The scope itself can be one.
+
 ### Path Locators:
 
-A path locator addresses an element by its exact position in the tree, using `>` to separate levels: `ControlType`, `ControlType["Name"]`, `ControlType[index]`, or a `*` wildcard for any control type. The first segment has to match the root window itself, and every segment after that only matches the direct children of the previous match. There's no `//`-style "search anywhere below" like an XPath locator has, so every level in between has to be spelled out. Leave off `[index]` and every matching child at that level continues; add it (0-based) to pick one specific child, counted only among siblings that already match that segment's control type.
+A path locator addresses an element by its exact position in the tree, using `>` to separate levels: `ControlType`, `ControlType["Name"]`, `ControlType[index]`, or a `*` wildcard for any control type. The first segment has to match the root window itself, and every segment after that only matches the direct children of the previous match. There's no `//`-style "search anywhere below" like an XPath locator has, so every level in between has to be spelled out. Leave off `[index]` and every matching child at that level continues; add it (0-based) to pick one specific child, counted only among siblings that already match that segment's control type. Inside a quoted name, `>` is just a character, so `Button["Next >"]` stays one segment. Write `\"` for a quote and `\\` for a backslash; any other backslash is kept as it is.
 
 ```csharp
 Locator.ByPath("Window > Pane[2] > Pane > MenuBar > MenuItem[\"File\"]")
@@ -383,7 +419,7 @@ Use these methods to help with test execution and debugging:
 byte[] png = await app.TakeScreenshotAsync();                                 // full-window PNG capture
 
 // Waits for a locator to disappear (e.g. a dialog closing) instead of guessing with a fixed delay.
-await app.WaitUntilGoneAsync(Locator.ByName("Save changes?"));
+await app.WaitUntilGoneAsync(Locator.ByName("Save changes?"));   // a search that times out isn't proof it's gone, so this keeps waiting
 
 // Waits for an arbitrary predicate against the resolved element, not just "found".
 var button = await app.WaitForAsync(Locator.ByAutomationId("SubmitButton"), e => e.IsEnabled == true);

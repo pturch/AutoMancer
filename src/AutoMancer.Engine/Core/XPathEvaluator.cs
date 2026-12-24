@@ -55,9 +55,9 @@ public static class XPathEvaluator
         return element;
     }
 
-    // Increments every bare numeric predicate by one so callers can use 0-based indices against XPath's 1-based engine.
+    // Increments every bare numeric predicate by one so callers can use 0-based indices against XPath's 1-based engine; string literals are matched first and kept as-is, so a name like 'Item [3]' isn't rewritten.
     private static string AdjustIndexPredicates(string xpath) =>
-        Regex.Replace(xpath, @"\[(\d+)\]", m => $"[{int.Parse(m.Groups[1].Value) + 1}]");
+        Regex.Replace(xpath, @"'[^']*'|""[^""]*""|\[(\d+)\]", m => m.Groups[1].Success ? $"[{int.Parse(m.Groups[1].Value) + 1}]" : m.Value);
 
     // Returns the control type name when it begins with a letter (valid XML start character), otherwise "Unknown".
     internal static string SafeTagName(string? controlType) =>

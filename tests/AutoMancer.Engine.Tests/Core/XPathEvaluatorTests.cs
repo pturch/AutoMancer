@@ -63,4 +63,20 @@ public sealed class XPathEvaluatorTests
 
         Assert.Equal([3], result);
     }
+
+    // A bracketed number inside a string literal is part of the text, not an index: it used to be rewritten to 1-based too, so 'Item [3]' was searched as 'Item [4]'.
+    [Theory]
+    [InlineData("//Button[@Name='Item [3]']")]
+    [InlineData("//Button[@Name=\"Item [3]\"]")]
+    public void IndexInsideStringLiteral_IsNotAdjusted(string xpath)
+    {
+        IReadOnlyList<ElementSnapshot> tree = [new("w", "Win", null, null, "Window", default, [new("b", "Item [3]", null, null, "Button", default, [])])];
+
+        Assert.Equal([1], XPathEvaluator.Evaluate(xpath, tree));
+    }
+
+    // Indices next to a literal are still converted: [0] after a name predicate is the first match.
+    [Fact]
+    public void IndexAfterStringLiteral_IsStillAdjusted()
+        => Assert.Equal([2], XPathEvaluator.Evaluate("//Pane[@Name=''][0]/Button[0]", Tree));
 }

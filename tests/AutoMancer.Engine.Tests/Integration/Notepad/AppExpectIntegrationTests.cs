@@ -91,27 +91,30 @@ public sealed class AppExpectIntegrationTests(NotepadFixture fixture) : IClassFi
         }
     }
 
-    // The File > Open dialog is seen as a dialog and as one more window, and both clear once it is dismissed.
+    // The File > Open dialog is seen as a dialog and as a window, and both clear once it is dismissed.
     [Fact]
     public async Task OpenDialog_IsSeenAsDialogAndExtraWindow_ThenGone()
     {
-        await Expect(_app).ToHaveNoDialogAsync();
-        await Expect(_app).ToHaveWindowCountAsync(1);
+        // Notepad can reopen windows from an earlier session, so every check looks only for the Open dialog, not at how many windows there are.
+        var openDialog = new WindowMatchOptions { TitleContains = "Open" };
+        await Expect(_app).ToHaveNoDialogAsync(openDialog);
+        await Expect(_app).ToHaveWindowCountAsync(0, openDialog);
 
         await _app.HotkeyAsync(new KeyModifiers(Control: true), [Key.O]);
-        var dialog = await _app.WaitForWindowAsync(new WindowMatchOptions { TitleContains = "Open" });
+        var dialog = await _app.WaitForWindowAsync(openDialog);
         try
         {
-            await Expect(_app).ToHaveDialogAsync(new WindowMatchOptions { TitleContains = "Open" });
-            await Assert.ThrowsAsync<ExpectFailedError>(() => Expect(_app).ToHaveNoDialogAsync(timeoutMs: 300));
-            await Expect(_app).ToHaveWindowCountAsync(2);
+            await Expect(_app).ToHaveDialogAsync(openDialog);
+            await Assert.ThrowsAsync<ExpectFailedError>(() => Expect(_app).ToHaveNoDialogAsync(openDialog, timeoutMs: 300));
+            await Expect(_app).ToHaveWindowCountAsync(1, openDialog);
         }
         finally
         {
             // Escape goes through the dialog's own view, which focuses it first.
             await dialog.PressKeyAsync(Key.Escape);
         }
-        await Expect(_app).ToHaveNoDialogAsync();
+        await Expect(_app).ToHaveNoDialogAsync(openDialog);
+        await Expect(_app).ToHaveWindowCountAsync(0, openDialog);
     }
 
     // Notepad is responsive and its window stops changing once idle.

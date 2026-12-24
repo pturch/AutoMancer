@@ -16,6 +16,11 @@ public sealed class CliSessionTests
         return command;
     }
 
+    // Attaching to a window handle that names no window reports the target as not found, so commands exit with TargetNotFound.
+    [Fact]
+    public async Task AttachAsync_InvalidWindow_ThrowsTargetNotFound()
+        => await Assert.ThrowsAsync<TargetNotFoundException>(() => CliSession.AttachAsync((IntPtr)0x7FFF_FFF0, CancellationToken.None));
+
     // With --json, a successful result is one parseable JSON object with ok=true and the data payload.
     [Fact]
     public async Task Json_Success_EmitsSingleOkObject()

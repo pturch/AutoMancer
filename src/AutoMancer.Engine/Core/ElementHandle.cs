@@ -20,6 +20,9 @@ public sealed class ElementHandle
     public bool? IsEnabled { get; init; }
     public bool? IsOffscreen { get; init; }
 
+    // True when the app timed out partway through reading this element, so some of the properties above are blanks rather than what the app reported; an unread IsEnabled is false and an unread BoundingRect is empty.
+    public bool ReadTimedOut { get; init; }
+
     // Id of the process that owns this element, read when it was found; 0 when unknown. Lets stale detection tell UIA's post-exit E_UNEXPECTED from an ordinary failure, since a dead element can't be asked for it.
     internal int ProcessId { get; init; }
 

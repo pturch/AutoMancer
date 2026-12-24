@@ -3,6 +3,7 @@ using AutoMancer.Cli.Commands;
 
 namespace AutoMancer.Cli.Tests.Commands;
 
+// Tests parsing of the shared --at point option.
 public sealed class PointOptionsTests
 {
     // Two whole numbers, negative or padded, make a point.

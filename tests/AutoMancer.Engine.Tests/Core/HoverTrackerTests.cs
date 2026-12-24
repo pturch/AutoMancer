@@ -3,6 +3,7 @@ using AutoMancer.Engine.Core;
 
 namespace AutoMancer.Engine.Tests.Core;
 
+// Tests the hover tracker's change reporting against fake cursor, window and element lookups.
 public sealed class HoverTrackerTests
 {
     // One scripted poll: the window under the pointer (null for none), its process id, and the element id there (null for none).

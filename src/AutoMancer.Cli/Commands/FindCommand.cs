@@ -1,5 +1,6 @@
 // Copyright (c) AutoMancer Contributors. Licensed under the Apache License, Version 2.0.
 using System.CommandLine;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using AutoMancer.Engine;
 using AutoMancer.Engine.Core;
@@ -86,7 +87,7 @@ internal static class FindCommand
                     data["value"] = current;
                     data["patterns"] = patterns.Select(p => new { name = p.Name, values = p.Values.ToDictionary(v => JsonNamingPolicy.CamelCase.ConvertName(v.Key), v => v.Value) });
                 }
-                catch (Exception ex) when (ex is ElementNotFoundError or StaleElementError)
+                catch (Exception ex) when (ex is ElementNotFoundError or StaleElementError or COMException or TimeoutException)
                 {
                     text.Add($"Value:        {DetailFormatter.Unavailable}{Environment.NewLine}Pattern:      {DetailFormatter.Unavailable}");
                     data["unavailable"] = "element could not be re-read";
@@ -104,6 +105,12 @@ internal static class FindCommand
                 {
                     text.Add($"Suggested:    {DetailFormatter.Unavailable}");
                     data["unavailable"] = "element could not be re-read";
+                }
+                // The element itself was found, so a slow app only costs the suggestion.
+                catch (TimeoutException)
+                {
+                    text.Add("Suggested:    (unavailable: the search timed out)");
+                    data["unavailable"] = "the search for a suggestion timed out";
                 }
             }
             return new CliResult(string.Join(Environment.NewLine, text), data);

@@ -22,15 +22,24 @@ public sealed class CalculatorPopupIntegrationTests : IAsyncLifetime
     {
         _app = await App.LaunchPackagedAsync(CalculatorAumid);
         await _app.WithOptions(new AppOptions { ProviderChain = ["uia3"], ImplicitWaitMs = 8_000 }).FindAsync(Locator.ByAutomationId("TogglePaneButton"));
+        // The button can be found while the window is still opening, when a click on it may do nothing.
+        await _app.WaitForVisualStableAsync();
     }
 
     // Switches back to Standard mode, so the next launch starts there, then kills Calculator; no-ops if InitializeAsync failed to launch.
     public async Task DisposeAsync()
     {
         if (_app is null) return;
-        await SwitchModeAsync("Standard");
-        await _app.FindAsync(Locator.ByAutomationId("CalculatorResults"));
-        await _app.KillAsync();
+        try
+        {
+            await SwitchModeAsync("Standard");
+            await _app.FindAsync(Locator.ByAutomationId("CalculatorResults"));
+        }
+        finally
+        {
+            // Even if the switch fails, a Calculator left open would get in the way of the next test's launch.
+            await _app.KillAsync();
+        }
     }
 
     // The unit ComboBox's dropdown is a WinUI3 windowed popup (Xaml_WindowedPopupClass): opened by a click or Alt+Down, a clicked unit is selected, which the input value's text shows. Ends on Inches, Calculator's remembered unit.
@@ -63,12 +72,16 @@ public sealed class CalculatorPopupIntegrationTests : IAsyncLifetime
         await Expect(_app, Locator.ByAutomationId("DateText")).ToContainTextAsync("15");
     }
 
-    // Opens the navigation pane, picks the mode whose list item has automationId, and waits for the pane to close, so it can't take the next click.
+    // Opens the navigation pane, picks the mode whose list item has automationId, and waits for the pane to close and the new mode to settle, so the next click lands.
     private async Task SwitchModeAsync(string automationId)
     {
         var mode = Locator.ByAutomationId(automationId);
         await _app!.ClickAsync(Locator.ByAutomationId("TogglePaneButton"));
+        // The mode can be found while the pane is still sliding open, when a click on it misses.
+        await _app.FindAsync(mode);
+        await _app.WaitForVisualStableAsync();
         await _app.ClickAsync(mode);
         await _app.WaitForAsync(mode, WaitConditions.Not(WaitConditions.IsVisible()));
+        await _app.WaitForVisualStableAsync();
     }
 }

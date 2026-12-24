@@ -209,4 +209,18 @@ public sealed class TuiRunnerTests
         await terminal.WaitForFrameAsync(f => f.Contains(expected));
         await QuitAsync(terminal, run);
     }
+
+    // A log that can't be written to says so in the status bar, since nothing else would report it, and the TUI keeps running.
+    [Fact]
+    public async Task Record_LogCantBeWritten_SaysSo()
+    {
+        var terminal = new FakeTerminal();
+        var tracker = new HoverTracker(getCursor: () => (0, 0), getWindow: (_, _) => 10, getProcessId: _ => 1,
+            resolveElement: (_, _, _) => Task.FromResult<ElementHandle?>(new("a", "uia3", new object())), delay: ct => Task.Delay(10, ct));
+        // A folder can't be appended to as a file.
+        var run = Task.Run(() => TuiRunner.RunAsync(tracker, false, false, false, false, Path.GetTempPath(), false, default, terminal));
+
+        await terminal.WaitForFrameAsync(f => f.Contains("Can't write the log"));
+        await QuitAsync(terminal, run);
+    }
 }

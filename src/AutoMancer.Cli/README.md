@@ -456,6 +456,8 @@ A check is written as a name (it must be true), `!name` or `name=false` (it must
 
 **`--timeout` is the total time for the whole call**, and it defaults to the saved implicit wait (5000 ms). It covers waiting for the element to appear, and the checks re-run every 100 ms until they pass or the time runs out. `--timeout 0` makes a single pass with no waiting. That's what makes `assert` the CLI's wait: `assert --by name --value Dialog --timeout 10000` waits for a dialog to appear, `assert ... --check "!exists"` waits for it to go away, and `assert --check stable` waits for the window to settle.
 
+**If the app is too slow to answer, a check fails instead of guessing.** When a search times out without finding anything, `!exists` and `count` fail even if you asked for `count=0`. When the app times out while the element is being read, `enabled`, `visible`, `clickable`, `name`, `automation-id`, `class-name` and `control-type` fail. The report says what timed out, with `actual` as `null` in `--json`, and the check is retried like any other until `--timeout` runs out. One gap: a match that times out while being read is left out of `count`, so on a slow app it can count too few.
+
 **Comparing screens takes two captures and one assert.** `--expected` and `--actual` aren't checks; they name two PNG files that may differ by at most `--tolerance`, a fraction that defaults to 0.01. The comparison needs no running app, and images of different sizes fail with the dimensions spelled out. It runs once with no retry, so settle the UI first:
 
 ```bash

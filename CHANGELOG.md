@@ -4,6 +4,35 @@ All notable changes to AutoMancer are documented here, described by what you'll 
 
 ## Unreleased
 
+### Finding Elements — Fixes
+
+#### Added
+
+- **`ElementHandle.ReadTimedOut`** — true when the app timed out while the element was being read, so some of its properties are blank rather than real.
+
+#### Fixed
+
+- **`Locator.ByRuntimeId` never found elements from the `win32` provider**, including the window handles it reports as `hwnd:…` and native menu items.
+- **`--json` output could fail for elements found by the `uia2` provider** that have no on-screen position. Their bounds are now reported as zeros, as `uia3` reports them, instead of infinity.
+- **One unreadable property blanked an element's other details.** If an app failed to report, say, an element's name, its enabled state, position and process were lost too. Now only that one value is blank. When an app stops responding, the remaining reads are skipped instead of each waiting out the timeout.
+- **A timeout while reading an element that had already been found could fail an action under the `uia2` provider** instead of being treated like any other failed read.
+- **One slow match could lose the others under the `uia2` provider.** `FindAllAsync` and the selected items of a list now leave out only the match that timed out, as they do under `uia3`, so on a slow app a list or a count can come up short.
+- **A search that timed out could be mistaken for "not there".** With `uia3`, `WaitUntilGoneAsync` and `ToHaveCountAsync(0)` could pass because a slow app didn't answer in time; with `uia2`, one timeout ended the wait at once. Waits now keep trying until the implicit wait runs out, then fail with their usual error, which says so if the last search timed out. Path and XPath locators still skip a part of the window that times out and match in the rest; the timeout only counts when nothing matched.
+- **`WaitForAsync` could pass on an element the app had only half answered for.** If the app timed out while an element was being read, the missing details looked like "not visible" and "disabled", so waiting for either could succeed too early. Such an element is now looked up again until the implicit wait runs out. The CLI's `assert` had the same problem with checks like `!visible` and `!enabled`; they now fail as unknown and are retried until `--timeout`.
+- **Locators relative to another element (above, below, left or right of it) could pick the wrong element when something had no size**, such as a collapsed or offscreen element. Targets with no size are now skipped, and an anchor with no size fails with an error that says so.
+- **`WaitUntilGoneAsync` and `ToHaveCountAsync(0)` passed straight away when given a relative locator (`Locator.Near`)**, even with the element on screen, because they never supported one. They now throw `NotSupportedException`, and so do `FindAllAsync`, `FindAllScopedAsync` and `WaitForAsync`, which could never find a match.
+- **A path locator split a name containing `>`**, so `Button["Next >"]` couldn't be found.
+- **An XPath locator rewrote numbers in brackets inside quoted text**, so `//ListItem[@Name='Item [3]']` searched for `Item [4]`.
+- **Scrolling to find an element got slower the further it had to scroll**, because every miss along the way took a snapshot of the whole window and possibly a screenshot. Only the final miss does now.
+
+#### Changed
+
+- **`FindAllAsync` and `FindAllScopedAsync` throw `TimeoutException` when they found nothing and a search timed out.** An empty list no longer hides a timeout. If any provider finds matches, you get those as before.
+- **`GetGridCellAsync` raises an error when reading the cell times out under `uia3`**, as it already did under `uia2`. It used to return `null`, as if the grid had no such cell.
+- **`GetSelectedItemsAsync` raises an error under `uia3` when every selected item times out**, as it already did under `uia2`. It used to return an empty list, as if nothing were selected.
+- **`HighlightOverlay.Run` throws if its tracker fails**, once the frame is closed. It used to print the error and return as if it had been cancelled.
+- **Backslashes in path locator names.** Inside a quoted name, `\"` is now a quote and `\\` a backslash; any other backslash is kept as it is. A name containing two backslashes in a row now needs four, and a name ending in a backslash has to write it as `\\`.
+
 ### Element Inspector — Finding Out What's on Screen
 
 #### Added

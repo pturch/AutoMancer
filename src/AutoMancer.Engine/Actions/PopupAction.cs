@@ -136,7 +136,7 @@ internal static class PopupAction
     }
 
     // On-screen candidates inside windowScope (target's top-level window), via UIA3: matches of expect, or without it elements of the popup-shaped control types; empty if UIA3 couldn't resolve the window.
-    private static async Task<IEnumerable<ElementHandle>> FindOnScreenCandidatesAsync(AppSession session, Locator? expect, ElementHandle? windowScope, CancellationToken ct)
+    internal static async Task<IEnumerable<ElementHandle>> FindOnScreenCandidatesAsync(AppSession session, Locator? expect, ElementHandle? windowScope, CancellationToken ct)
     {
         if (windowScope is null)
             return [];
@@ -144,7 +144,16 @@ internal static class PopupAction
         {
             var found = new List<ElementHandle>();
             foreach (var locator in expect is not null ? [expect] : PopupControlTypes.Select(Locator.ByControlType))
-                found.AddRange(await Uia3.FindScopedElementsAsync(locator, session, windowScope, ct).ConfigureAwait(false));
+            {
+                try
+                {
+                    found.AddRange(await Uia3.FindScopedElementsAsync(locator, session, windowScope, ct).ConfigureAwait(false));
+                }
+                catch (TimeoutException)
+                {
+                    // Caught per search, so one popup type timing out doesn't lose what the others found; detection polls again anyway.
+                }
+            }
             return found.Where(e => e.IsOffscreen != true);
         }
         // The trigger itself can close target's window (a "⋯" button in a dialog that dismisses); its popups are still found by the window diff.
@@ -181,11 +190,11 @@ internal static class PopupAction
         return false;
     }
 
-    // True when provider finds an element matching locator under scope; a gone scope counts as no.
-    private static async Task<bool> ContainsAsync(IElementProvider provider, ElementHandle scope, Locator locator, AppSession session, CancellationToken ct)
+    // True when provider finds an element matching locator under scope; a gone scope counts as no, and so does a timeout, since detection polls again.
+    internal static async Task<bool> ContainsAsync(IElementProvider provider, ElementHandle scope, Locator locator, AppSession session, CancellationToken ct)
     {
         try { return await provider.FindScopedElementAsync(locator, session, scope, ct).ConfigureAwait(false) is not null; }
-        catch (StaleElementError) { return false; }
+        catch (Exception ex) when (ex is StaleElementError or TimeoutException) { return false; }
     }
 
     // True when the window element itself matches locator by the handle's own properties (a tooltip window that is the ToolTip expect names); only the simple property strategies can match this way.

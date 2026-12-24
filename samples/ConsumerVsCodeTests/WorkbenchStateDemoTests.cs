@@ -44,7 +44,12 @@ public sealed class WorkbenchStateDemoTests(VsCodeFixture fixture) : AutoMancerT
     public async Task HeldSideBarElement_AfterSideBarHides_ThrowsStaleElementError()
     {
         var workspaceSection = Locator.ByName("Explorer Section: workspace");
-        await App.PressKeyAsync(Key.B, new KeyModifiers(Control: true));
+        // Puts keyboard focus in the workbench, so Ctrl+B isn't lost.
+        await App.ClickAsync(EmptyEditorGroup);
+        // Ctrl+B toggles the side bar, so press it only if the side bar is hidden.
+        var shown = await App.FindAllAsync(workspaceSection);
+        if (shown.Count == 0)
+            await App.PressKeyAsync(Key.B, new KeyModifiers(Control: true));
         var held = await App.FindAsync(workspaceSection);
 
         await App.PressKeyAsync(Key.B, new KeyModifiers(Control: true));

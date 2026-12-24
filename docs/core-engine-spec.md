@@ -12,7 +12,7 @@
 
 **Architecture:** `AutoMancer.Engine` is a pure class library with no HTTP/RPC. Providers implement `IElementProvider` (find-only). Separately, `IElementOperator` is an optional contract for providers that can interact with elements via native UIA patterns (InvokePattern, ValuePattern). UIA3 and UIA2 providers each ship a paired operator class; Win32 has none (SendInput covers it universally). `ElementResolver` runs the fallback chain with retry until implicit wait expires. Action classes (Click, Type, Clear, Scroll, Window) check `ElementHandle.Operator` first for native dispatch before falling back to SendInput. `AutoMancer.Cli` wraps the engine for interactive developer testing.
 
-**API stability note:** `ElementHandle` must remain opaque — `Id`, `NativeHandle`, and read-only metadata (`Name`, `AutomationId`, `ClassName`, `ControlType`, `BoundingRect`, `IsEnabled`, `IsOffscreen`, `ResolvedVia`) are public, but `Provider`/`Operator`/`Logger` stay `internal`. The Phase 3 daemon stores handles in an element registry keyed by `Id` between stateless HTTP requests; leaking the provider/operator internals here creates cleanup work later.
+**API stability note:** `ElementHandle` must remain opaque — `Id`, `NativeHandle`, and read-only metadata (`Name`, `AutomationId`, `ClassName`, `ControlType`, `BoundingRect`, `IsEnabled`, `IsOffscreen`, `ReadTimedOut`, `ResolvedVia`) are public, but `Provider`/`Operator`/`Logger` stay `internal`. The Phase 3 daemon stores handles in an element registry keyed by `Id` between stateless HTTP requests; leaking the provider/operator internals here creates cleanup work later.
 
 **WinAppDriver lessons incorporated:** WinAppDriver (Microsoft, abandoned 2020) uses a single UIAutomation provider with no fallback chain and ships source-closed. Three concrete gaps it left open that AutoMancer fills: (1) `RuntimeId` locator strategy — re-finds a specific element by its UIA RuntimeId, the UIA equivalent of a CSS `:id` selector; (2) `automancer:xpath` — XPath evaluated against the UIA element tree, not rejected like browser XPath; (3) window management actions (resize, move, maximize) missing from WinAppDriver entirely. Our `KEYEVENTF_UNICODE` typing approach also fixes WinAppDriver's known keyboard layout bug (QWERTY-only regardless of system layout).
 
@@ -241,7 +241,7 @@ dotnet build src/AutoMancer.Engine/AutoMancer.Engine.csproj
 
 ### Task 8: Uia3Provider and Uia3Operator
 
-**What:** First and most capable provider. Uses the UIAutomation3 COM interface (`CUIAutomation8` via `Interop.UIAutomationClient`) to build property conditions and find elements. Returns `null` on not-found — never throws. The matching operator handles InvokePattern and ValuePattern dispatch; it is a stateless singleton stored as a `private static readonly` field in the provider and injected into every `ElementHandle` at wrap time.
+**What:** First and most capable provider. Uses the UIAutomation3 COM interface (`CUIAutomation8` via `Interop.UIAutomationClient`) to build property conditions and find elements. Returns `null` on not-found; a search that timed out throws `TimeoutException` instead, since it says nothing about what's there. The matching operator handles InvokePattern and ValuePattern dispatch; it is a stateless singleton stored as a `private static readonly` field in the provider and injected into every `ElementHandle` at wrap time.
 
 **Creates:**
 - `src/AutoMancer.Engine/Providers/Uia3Provider.cs` — `FindElementAsync`, `FindElementsAsync`, `SnapshotTreeAsync`; `ControlTypeMap`; `BuildCondition`; `WalkTree` up to 20 levels; injects `Uia3Operator` singleton into each `ElementHandle` via the `Operator` backref
@@ -260,7 +260,7 @@ dotnet build src/AutoMancer.Engine/AutoMancer.Engine.csproj
 
 ### Task 9: ElementResolver
 
-**What:** The engine's core retry loop. Iterates the provider chain every `PollIntervalMs` until a match is found or `ImplicitWaitMs` elapses. On timeout, snapshots the tree and throws `ElementNotFoundError` with a closest-match hint.
+**What:** The engine's core retry loop. Iterates the provider chain every `PollIntervalMs` until a match is found or `ImplicitWaitMs` elapses. On timeout, snapshots the tree and throws `ElementNotFoundError` with a closest-match hint. If the last search itself timed out, the error says that instead and skips the snapshot.
 
 **Creates:**
 - `src/AutoMancer.Engine/Core/ElementResolver.cs` — `FindAsync` (retry loop), `FindAllAsync` (single pass), `TrySnapshotAsync`
@@ -541,8 +541,8 @@ dotnet build AutoMancer.slnx
 - `net10.0-windows10.0.22621.0` only — no cross-platform guards
 - `System.Text.Json` throughout — no Newtonsoft.Json
 - No DI container — providers wired manually at call sites
-- Providers return `null`/empty on not-found; only `ElementResolver` throws `ElementNotFoundError`
+- Providers return `null`/empty on not-found, and throw `TimeoutException` for a search that timed out; only `ElementResolver` throws `ElementNotFoundError`
 - All public API is `async Task<T>`; synchronous Win32/UIA2 calls wrapped in `Task.Run`
 - `TypeAction` must use `KEYEVENTF_UNICODE` with `wScan` set to the character codepoint — never use VK codes for printable characters; this is what fixes WinAppDriver's known QWERTY-only keyboard layout bug
 - `automancer:xpath` is an AutoMancer extension strategy, not standard WebDriver XPath; it targets the UIA element tree, not a browser DOM — document this distinction clearly
-- `ElementHandle` must stay opaque — `Id`, `NativeHandle`, and read-only metadata (`Name`, `AutomationId`, `ClassName`, `ControlType`, `BoundingRect`, `IsEnabled`, `IsOffscreen`, `ResolvedVia`) are public, but `Provider`/`Operator`/`Logger` stay `internal`. This is a Phase 1 → Phase 3 contract: the daemon's element registry depends on being able to store and retrieve handles purely by `Id` without leaking the provider/operator internals
+- `ElementHandle` must stay opaque — `Id`, `NativeHandle`, and read-only metadata (`Name`, `AutomationId`, `ClassName`, `ControlType`, `BoundingRect`, `IsEnabled`, `IsOffscreen`, `ReadTimedOut`, `ResolvedVia`) are public, but `Provider`/`Operator`/`Logger` stay `internal`. This is a Phase 1 → Phase 3 contract: the daemon's element registry depends on being able to store and retrieve handles purely by `Id` without leaking the provider/operator internals

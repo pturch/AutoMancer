@@ -4,6 +4,7 @@ using AutoMancer.Engine.Core;
 
 namespace AutoMancer.Cli.Tests.Commands;
 
+// Tests the tree command's filtering, truncation and marking of nodes.
 public sealed class TreeFilterTests
 {
     // Builds a snapshot node with the given control type and children.

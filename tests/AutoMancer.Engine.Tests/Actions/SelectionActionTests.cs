@@ -1,4 +1,5 @@
 // Copyright (c) AutoMancer Contributors. Licensed under the Apache License, Version 2.0.
+using System.Runtime.InteropServices;
 using AutoMancer.Engine.Actions;
 using AutoMancer.Engine.Core;
 using AutoMancer.Engine.Diagnostics;
@@ -119,5 +120,26 @@ public sealed class SelectionActionTests
         var items = await SelectionAction.GetSelectedItemsAsync(container);
 
         Assert.Equal("42.7", Assert.Single(items).Id);
+    }
+
+    // One selected item timing out costs only that item, not the rest of the selection.
+    [Fact]
+    public async Task GetSelectedItemsAsync_OneItemTimesOut_ReturnsTheOthers()
+    {
+        var slow = new Mock<IUIAutomationElement>();
+        slow.Setup(e => e.GetRuntimeId()).Throws(new COMException("Operation timed out.", unchecked((int)0x80131505)));
+        var item = new Mock<IUIAutomationElement>();
+        item.Setup(e => e.GetRuntimeId()).Returns([42, 7]);
+        var selected = new Mock<IUIAutomationElementArray>();
+        selected.SetupGet(a => a.Length).Returns(2);
+        selected.Setup(a => a.GetElement(0)).Returns(slow.Object);
+        selected.Setup(a => a.GetElement(1)).Returns(item.Object);
+        var pattern = new Mock<IUIAutomationSelectionPattern>();
+        pattern.Setup(p => p.GetCurrentSelection()).Returns(selected.Object);
+        var native = new Mock<IUIAutomationElement>();
+        native.Setup(e => e.GetCurrentPattern(UIA_PatternIds.UIA_SelectionPatternId)).Returns(pattern.Object);
+        var container = new ElementHandle("1", "uia3", native.Object) { Provider = new Uia3Provider() };
+
+        Assert.Equal("42.7", Assert.Single(await SelectionAction.GetSelectedItemsAsync(container)).Id);
     }
 }

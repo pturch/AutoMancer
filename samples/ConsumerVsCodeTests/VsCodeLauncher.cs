@@ -104,7 +104,7 @@ internal static class VsCodeLauncher
     {
         await ClickIfPresentAsync(app, "Continue without Signing In");
         await ClickIfPresentAsync(app, "Get Started");
-        // Clicking the already-active Explorer icon moves focus off the chat panel, and also collapses the primary side bar, which WorkbenchStateDemoTests relies on starting hidden.
+        // Clicking the already-active Explorer icon moves focus off the chat panel, and also collapses the primary side bar.
         await app.ClickAsync(Locator.ByName("Explorer (Ctrl+Shift+E)"));
         await app.HotkeyAsync(new KeyModifiers(Control: true, Alt: true), [Key.B]);
         await app.WaitUntilGoneAsync(Locator.ByXPath("//Edit[starts-with(@Name, 'Chat Input')]"));

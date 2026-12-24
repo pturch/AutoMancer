@@ -105,6 +105,21 @@ public sealed class TuiRunnerIntegrationTests(PointCommandIntegrationTests.GridH
         await QuitAsync(terminal, run);
     }
 
+    // Pressing c once the locator has been suggested puts the --by/--value pair on the clipboard and says so.
+    [Fact]
+    public async Task Copy_PutsTheSuggestedLocatorOnTheClipboard()
+    {
+        var terminal = new FakeTerminal();
+        var run = Start(terminal, suggest: true);
+        await terminal.WaitForFrameAsync(f => f.Contains("--by id --value") && f.Contains("loggingCheck") && !f.Contains("waiting for the element"));
+
+        terminal.Press('c');
+
+        await terminal.WaitForFrameAsync(f => f.Contains("Copied: --by id"));
+        Assert.StartsWith("--by id --value", await host.App.GetClipboardTextAsync());
+        await QuitAsync(terminal, run);
+    }
+
     // With a record path the settled element is appended to the log after the dwell.
     [Fact]
     public async Task Record_AppendsTheSettledElementToTheLog()

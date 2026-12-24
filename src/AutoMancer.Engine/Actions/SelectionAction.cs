@@ -50,11 +50,19 @@ public static class SelectionAction
                 && uia3.GetCurrentPattern(UIA_PatternIds.UIA_SelectionPatternId) is IUIAutomationSelectionPattern uia3Pattern)
             {
                 var selected = uia3Pattern.GetCurrentSelection();
-                items = Enumerable.Range(0, selected?.Length ?? 0).Select(i => uia3Provider.Wrap(selected!.GetElement(i))).ToList();
+                var elements = new List<IUIAutomationElement>();
+                // UIA3 can return null instead of an empty array.
+                if (selected is not null)
+                {
+                    for (var i = 0; i < selected.Length; i++)
+                        elements.Add(selected.GetElement(i));
+                }
+                // Skips an item that times out, so one slow item doesn't lose the rest of the selection.
+                items = uia3Provider.WrapMatches(elements, timeouts: []);
             }
             else if (container is { NativeHandle: AutomationElement uia2, Provider: Uia2Provider uia2Provider }
                 && uia2.TryGetCurrentPattern(SelectionPattern.Pattern, out var uia2Pattern))
-                items = ((SelectionPattern)uia2Pattern).Current.GetSelection().Select(uia2Provider.Wrap).ToList();
+                items = PropertyReader.WrapReadable(((SelectionPattern)uia2Pattern).Current.GetSelection(), uia2Provider.Wrap, timeouts: []);
             // Win32 handles and elements with no SelectionPattern fall through to the empty list.
             return (IReadOnlyList<ElementHandle>)items.OfType<ElementHandle>().ToList();
         }

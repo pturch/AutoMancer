@@ -311,11 +311,45 @@ public sealed class ElementResolverTests
         provider.SetupGet(p => p.ProviderName).Returns("uia3");
         provider.Setup(p => p.FindElementAsync(anchorLocator, Session, It.IsAny<CancellationToken>())).ReturnsAsync(anchorHandle);
         provider.Setup(p => p.SnapshotTreeAsync(Session, It.IsAny<CancellationToken>())).ReturnsAsync([tooFar]);
-        var resolver = new ElementResolver([provider.Object], new ElementProviderOptions { ProviderChain = ["uia3"] });
+        var resolver = new ElementResolver([provider.Object], new ElementProviderOptions { ProviderChain = ["uia3"], ImplicitWaitMs = 50, PollIntervalMs = 10 });
 
         var ex = await Assert.ThrowsAsync<ElementNotFoundError>(() => resolver.FindAsync(spatialLocator, Session));
 
         Assert.Equal(spatialLocator, ex.Locator);
+    }
+
+    // An element with an empty rect (offscreen, collapsed) never wins a spatial match, though (0,0,0,0) reads as a box at the screen's origin.
+    [Fact]
+    public async Task FindAsync_SpatialLocator_EmptyRectCandidate_IsSkipped()
+    {
+        var anchorLocator = Locator.ByName("Username");
+        var spatialLocator = Locator.Near(anchorLocator, SpatialDirection.LeftOf, maxDistancePx: 200);
+        var anchorHandle = new ElementHandle("anchor-rid", "test", new object()) { BoundingRect = new Rect(20, 0, 50, 20) };
+        var hidden = new ElementSnapshot("hidden-rid", "Hidden", null, "Edit", "Edit", default, Array.Empty<ElementSnapshot>());
+
+        var provider = new Mock<IElementProvider>();
+        provider.SetupGet(p => p.ProviderName).Returns("uia3");
+        provider.Setup(p => p.FindElementAsync(anchorLocator, Session, It.IsAny<CancellationToken>())).ReturnsAsync(anchorHandle);
+        provider.Setup(p => p.SnapshotTreeAsync(Session, It.IsAny<CancellationToken>())).ReturnsAsync([hidden]);
+        provider.Setup(p => p.FindElementAsync(Locator.ByRuntimeId("hidden-rid"), Session, It.IsAny<CancellationToken>())).ReturnsAsync(new ElementHandle("hidden-rid", "test", new object()));
+        var resolver = new ElementResolver([provider.Object], new ElementProviderOptions { ProviderChain = ["uia3"], ImplicitWaitMs = 50, PollIntervalMs = 10 });
+
+        await Assert.ThrowsAsync<ElementNotFoundError>(() => resolver.FindAsync(spatialLocator, Session));
+    }
+
+    // An anchor with no size has no position to measure from; it used to count as the screen's top-left corner, picking whatever was near it.
+    [Fact]
+    public async Task FindAsync_SpatialLocator_AnchorHasNoSize_ThrowsElementNotFoundErrorSayingSo()
+    {
+        var anchorLocator = Locator.ByName("Anchor");
+        var provider = MockProvider("uia3", Handle("anchor"), anchorLocator);
+        provider.Setup(p => p.SnapshotTreeAsync(Session, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ElementSnapshot("corner", "Corner", null, null, "Button", new Rect(5, 0, 20, 20), [])]);
+        provider.Setup(p => p.FindElementAsync(Locator.ByRuntimeId("corner"), Session, It.IsAny<CancellationToken>())).ReturnsAsync(Handle("corner"));
+
+        var ex = await Assert.ThrowsAsync<ElementNotFoundError>(() => ShortWaitResolver(provider).FindAsync(Locator.Near(anchorLocator, SpatialDirection.RightOf), Session));
+
+        Assert.Contains("no on-screen size", ex.Message);
     }
 
     [Fact]
@@ -681,5 +715,235 @@ public sealed class ElementResolverTests
 
         await Assert.ThrowsAsync<ElementStillPresentError>(() =>
             resolver.PollUntilGoneOutsideChainAsync(Locator.ByControlType("Menu"), _ => Task.FromResult(true), CancellationToken.None));
+    }
+
+    // ---- A search that times out isn't an answer ----
+
+    // Builds a resolver over mocks named in chain order, with a short wait.
+    private static ElementResolver ShortWaitResolver(params Mock<IElementProvider>[] providers) =>
+        new(providers.Select(p => p.Object), new ElementProviderOptions { ProviderChain = providers.Select(p => p.Object.ProviderName).ToList(), ImplicitWaitMs = 50, PollIntervalMs = 10 });
+
+    // A provider whose every single and multiple search for TestLocator times out.
+    private static Mock<IElementProvider> TimingOutProvider(string name)
+    {
+        var mock = MockProvider(name, null);
+        mock.Setup(p => p.FindElementAsync(TestLocator, Session, It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+        mock.Setup(p => p.FindElementsAsync(TestLocator, Session, It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+        return mock;
+    }
+
+    // A provider whose multiple search for TestLocator finishes with matches.
+    private static Mock<IElementProvider> FindAllProvider(string name, params ElementHandle[] matches)
+    {
+        var mock = MockProvider(name, null);
+        mock.Setup(p => p.FindElementsAsync(TestLocator, Session, It.IsAny<CancellationToken>())).ReturnsAsync(matches);
+        return mock;
+    }
+
+    // The wait goes on after a timed-out search rather than failing on it.
+    [Fact]
+    public async Task FindAsync_SearchTimesOutThenFinds_ReturnsTheElement()
+    {
+        var handle = Handle("1");
+        var provider = MockProvider("uia3", null);
+        provider.SetupSequence(p => p.FindElementAsync(TestLocator, Session, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException())
+            .ReturnsAsync(handle);
+        var resolver = new ElementResolver([provider.Object], new ElementProviderOptions { ProviderChain = ["uia3"], ImplicitWaitMs = 5_000, PollIntervalMs = 10 });
+
+        Assert.Same(handle, await resolver.FindAsync(TestLocator, Session));
+    }
+
+    // One provider timing out doesn't cost the next its turn.
+    [Fact]
+    public async Task FindAsync_FirstProviderTimesOut_TriesTheNext()
+    {
+        var handle = Handle("2");
+
+        Assert.Same(handle, await ShortWaitResolver(TimingOutProvider("uia3"), MockProvider("uia2", handle)).FindAsync(TestLocator, Session));
+    }
+
+    // Never finishing still fails as not found, says the search timed out, and skips the closest-match snapshot.
+    [Fact]
+    public async Task FindAsync_SearchAlwaysTimesOut_ThrowsElementNotFoundErrorSayingSo()
+    {
+        var provider = TimingOutProvider("uia3");
+
+        var ex = await Assert.ThrowsAsync<ElementNotFoundError>(() => ShortWaitResolver(provider).FindAsync(TestLocator, Session));
+
+        Assert.Contains("timed out before finishing", ex.Message);
+        provider.Verify(p => p.SnapshotTreeAsync(Session, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // Only the last pass counts: an early timeout followed by finished searches is an ordinary miss.
+    [Fact]
+    public async Task FindAsync_OnlyAnEarlierSearchTimedOut_DoesNotMentionIt()
+    {
+        var provider = MockProvider("uia3", null);
+        var calls = 0;
+        provider.Setup(p => p.FindElementAsync(TestLocator, Session, It.IsAny<CancellationToken>()))
+            .Returns(() => ++calls == 1 ? Task.FromException<ElementHandle?>(new TimeoutException()) : Task.FromResult<ElementHandle?>(null));
+
+        var ex = await Assert.ThrowsAsync<ElementNotFoundError>(() => ShortWaitResolver(provider).FindAsync(TestLocator, Session));
+
+        Assert.True(calls > 1);
+        Assert.DoesNotContain("timed out", ex.Message);
+    }
+
+    // A lookup outside the provider chain follows the same rule.
+    [Fact]
+    public async Task PollOutsideChainAsync_TimesOutThenFinds_ReturnsTheElement()
+    {
+        var handle = Handle("1");
+        var calls = 0;
+        var resolver = new ElementResolver([], new ElementProviderOptions { ImplicitWaitMs = 5_000, PollIntervalMs = 10 });
+
+        var found = await resolver.PollOutsideChainAsync(TestLocator, "popup", _ => ++calls == 1 ? throw new TimeoutException() : Task.FromResult<ElementHandle?>(handle), default);
+
+        Assert.Same(handle, found);
+    }
+
+    // A timed-out search is no proof the element is gone, even when another provider finished empty.
+    [Fact]
+    public async Task WaitUntilGoneAsync_OneProviderAlwaysTimesOut_DoesNotPass()
+    {
+        var ex = await Assert.ThrowsAsync<ElementStillPresentError>(() => ShortWaitResolver(TimingOutProvider("uia3"), MockProvider("uia2", null)).WaitUntilGoneAsync(TestLocator, Session));
+
+        Assert.Contains("may already be gone", ex.Message);
+        Assert.True(ex.SearchTimedOut);
+    }
+
+    // Once a search does finish without finding it, the wait passes.
+    [Fact]
+    public async Task WaitUntilGoneAsync_SearchTimesOutThenFinishesEmpty_Passes()
+    {
+        var provider = MockProvider("uia3", null);
+        provider.SetupSequence(p => p.FindElementAsync(TestLocator, Session, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException())
+            .ReturnsAsync((ElementHandle?)null);
+        var resolver = new ElementResolver([provider.Object], new ElementProviderOptions { ProviderChain = ["uia3"], ImplicitWaitMs = 5_000, PollIntervalMs = 10 });
+
+        await resolver.WaitUntilGoneAsync(TestLocator, Session);
+
+        provider.Verify(p => p.FindElementAsync(TestLocator, Session, It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    // WaitForAsync fails with its own error, saying the search timed out.
+    [Fact]
+    public async Task WaitForAsync_SearchAlwaysTimesOut_ThrowsElementConditionTimeoutErrorSayingSo()
+    {
+        var ex = await Assert.ThrowsAsync<ElementConditionTimeoutError>(() => ShortWaitResolver(TimingOutProvider("uia3")).WaitForAsync(TestLocator, _ => true, Session));
+
+        Assert.Contains("timed out before finishing", ex.Message);
+    }
+
+    // An element the app timed out on while being read has blanks that look like "not visible" and "disabled", so a wait for either must not pass on it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WaitForAsync_ElementReadTimedOut_DoesNotPassOnItsBlanks(bool waitForHidden)
+    {
+        var halfRead = new ElementHandle("1", "uia2", new object()) { IsEnabled = false, IsOffscreen = false, ReadTimedOut = true };
+        var provider = new Mock<IElementProvider>();
+        provider.SetupGet(p => p.ProviderName).Returns("uia2");
+        provider.Setup(p => p.FindElementAsync(TestLocator, Session, It.IsAny<CancellationToken>())).ReturnsAsync(halfRead);
+        var condition = WaitConditions.Not(waitForHidden ? WaitConditions.IsVisible() : WaitConditions.IsEnabled());
+
+        var ex = await Assert.ThrowsAsync<ElementConditionTimeoutError>(() => ShortWaitResolver(provider).WaitForAsync(TestLocator, condition, Session));
+
+        Assert.Contains("timed out before finishing", ex.Message);
+    }
+
+    // Once the app answers in full, the same wait judges the real values.
+    [Fact]
+    public async Task WaitForAsync_ElementReadTimesOutThenFinishes_UsesTheRealValues()
+    {
+        var halfRead = new ElementHandle("1", "uia2", new object()) { ReadTimedOut = true };
+        var visible = new ElementHandle("1", "uia2", new object()) { IsOffscreen = false, BoundingRect = new Rect(1, 2, 3, 4) };
+        var provider = new Mock<IElementProvider>();
+        provider.SetupGet(p => p.ProviderName).Returns("uia2");
+        provider.SetupSequence(p => p.FindElementAsync(TestLocator, Session, It.IsAny<CancellationToken>())).ReturnsAsync(halfRead).ReturnsAsync(visible);
+
+        Assert.Same(visible, await ShortWaitResolver(provider).WaitForAsync(TestLocator, WaitConditions.IsVisible(), Session));
+    }
+
+    // Any matches are a valid answer, whichever provider found them.
+    [Fact]
+    public async Task FindAllAsync_FirstProviderTimesOutSecondFinds_ReturnsTheMatches() =>
+        Assert.Single(await ShortWaitResolver(TimingOutProvider("uia3"), FindAllProvider("uia2", Handle("2"))).FindAllAsync(TestLocator, Session));
+
+    // Nothing found plus an unfinished search isn't "none".
+    [Fact]
+    public async Task FindAllAsync_NothingFoundAndOneTimedOut_ThrowsTimeoutException() =>
+        await Assert.ThrowsAsync<TimeoutException>(() => ShortWaitResolver(TimingOutProvider("uia3"), FindAllProvider("uia2")).FindAllAsync(TestLocator, Session));
+
+    // Every search finishing empty is a real "none".
+    [Fact]
+    public async Task FindAllAsync_AllFinishEmpty_ReturnsEmpty() =>
+        Assert.Empty(await ShortWaitResolver(FindAllProvider("uia3"), FindAllProvider("uia2")).FindAllAsync(TestLocator, Session));
+
+    // A snapshot that times out falls through to the next provider's.
+    [Fact]
+    public async Task TrySnapshotAsync_FirstProviderTimesOut_UsesTheNext()
+    {
+        var slow = MockProvider("uia3", null);
+        slow.Setup(p => p.SnapshotTreeAsync(Session, It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+        var working = MockProvider("uia2", null);
+        ElementSnapshot[] tree = [new("1", "root", null, null, "Window", default, [])];
+        working.Setup(p => p.SnapshotTreeAsync(Session, It.IsAny<CancellationToken>())).ReturnsAsync(tree);
+
+        Assert.Same(tree, await ShortWaitResolver(slow, working).TrySnapshotAsync(Session));
+    }
+
+    // ---- Calls that don't support a relative locator ----
+
+    // Each call that hands its locator straight to the providers, by name.
+    private static Task CallWithLocator(ElementResolver resolver, string method, Locator locator) => method switch
+    {
+        "WaitUntilGone" => resolver.WaitUntilGoneAsync(locator, Session),
+        "WaitFor" => resolver.WaitForAsync(locator, _ => true, Session),
+        "FindAll" => resolver.FindAllAsync(locator, Session),
+        _ => resolver.FindAllScopedAsync(locator, Session, TestLocator),
+    };
+
+    // No provider understands a relative locator, so these used to read it as "no match": WaitUntilGoneAsync passed at once with the element still there.
+    [Theory]
+    [InlineData("WaitUntilGone")]
+    [InlineData("WaitFor")]
+    [InlineData("FindAll")]
+    [InlineData("FindAllScoped")]
+    public async Task RelativeLocator_InACallThatCantResolveIt_ThrowsNotSupportedException(string method)
+    {
+        var resolver = ShortWaitResolver(FindAllProvider("uia3"));
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() => CallWithLocator(resolver, method, Locator.Near(TestLocator, SpatialDirection.RightOf)));
+
+        Assert.Contains("relative locators", ex.Message);
+    }
+
+    // Only the locator being searched for is refused; a relative scope is still resolved and searched within.
+    [Fact]
+    public async Task FindAllScopedAsync_RelativeScope_IsStillSupported()
+    {
+        var anchorLocator = Locator.ByName("Anchor");
+        var panel = Handle("panel");
+        var provider = MockProvider("uia3", new ElementHandle("anchor", "uia3", new object()) { BoundingRect = new Rect(0, 0, 10, 10) }, anchorLocator);
+        provider.Setup(p => p.SnapshotTreeAsync(Session, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new ElementSnapshot("panel", "Panel", null, null, "Pane", new Rect(20, 0, 10, 10), [])]);
+        provider.Setup(p => p.FindElementAsync(Locator.ByRuntimeId("panel"), Session, It.IsAny<CancellationToken>())).ReturnsAsync(panel);
+        provider.Setup(p => p.FindScopedElementsAsync(TestLocator, Session, panel, It.IsAny<CancellationToken>())).ReturnsAsync([Handle("1")]);
+
+        Assert.Single(await ShortWaitResolver(provider).FindAllScopedAsync(TestLocator, Session, Locator.Near(anchorLocator, SpatialDirection.RightOf)));
+    }
+
+    // Not being able to finish looking for the scope isn't the same as the scope having no matches.
+    [Fact]
+    public async Task FindAllScopedAsync_ScopeSearchTimesOut_ThrowsTimeoutException()
+    {
+        var scope = Locator.ByName("Panel");
+        var provider = MockProvider("uia3", null);
+        provider.Setup(p => p.FindElementAsync(scope, Session, It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+
+        await Assert.ThrowsAsync<TimeoutException>(() => ShortWaitResolver(provider).FindAllScopedAsync(TestLocator, Session, scope));
     }
 }

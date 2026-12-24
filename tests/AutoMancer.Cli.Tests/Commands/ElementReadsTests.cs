@@ -1,5 +1,6 @@
 // Copyright (c) AutoMancer Contributors. Licensed under the Apache License, Version 2.0.
 using AutoMancer.Cli;
+using System.Runtime.InteropServices;
 using AutoMancer.Cli.Commands;
 using AutoMancer.Engine.Core;
 using AutoMancer.Engine.Errors;
@@ -42,5 +43,18 @@ public sealed class ElementReadsTests
     public async Task ReadOrNoteAsync_OtherFailure_Propagates()
     {
         await Assert.ThrowsAsync<InvalidOperationException>(() => ElementReads.ReadOrNoteAsync<int>(() => throw new InvalidOperationException()));
+    }
+
+    // A slow app costs only the read, whichever way its UIA library reports the timeout; it used to end inspect, and drop the record line.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadOrNoteAsync_ReadTimesOut_ReturnsUnavailableNote(bool uia3)
+    {
+        Exception failure = uia3 ? new COMException("Operation timed out.", unchecked((int)0x80131505)) : new TimeoutException();
+
+        var (_, note) = await ElementReads.ReadOrNoteAsync<int>(() => throw failure);
+
+        Assert.Equal(DetailFormatter.Unavailable, note);
     }
 }

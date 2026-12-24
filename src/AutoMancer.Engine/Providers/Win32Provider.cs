@@ -139,7 +139,7 @@ public sealed class Win32Provider : IElementProvider, IElementIdentity
         if (target.NativeHandle is not IntPtr hwnd)
             return null;
         var tree = await SnapshotTreeAsync(session, ct).ConfigureAwait(false);
-        var id = $"hwnd:{hwnd}";
+        var id = WindowId(hwnd);
         return tree.DescendantsAndSelf().Any(n => n.Id == id) ? (tree, id) : null;
     }
 
@@ -156,22 +156,26 @@ public sealed class Win32Provider : IElementProvider, IElementIdentity
         var items = new List<ElementHandle>();
         var count = NativeMethods.GetMenuItemCount(menu);
         for (var position = 0; position < count; position++)
-            if (NativeMethods.ReadMenuItem(popupWindow, menu, position) is { RawText: { } rawText } info && MatchesMenuItem(MenuItemDisplayName(rawText), locator))
+            if (NativeMethods.ReadMenuItem(popupWindow, menu, position) is { RawText: { } rawText } info && MatchesMenuItem(MenuItemDisplayName(rawText), MenuItemId(menu, position), locator))
                 items.Add(WrapMenuItem(popupWindow, menu, position, info, (int)processId));
         return items;
     }, ct);
 
-    // Matches a menu item's display name by Name (substring, case-insensitive, like window titles) or any item by ControlType "MenuItem".
-    private static bool MatchesMenuItem(string name, Locator locator) => locator.Strategy switch
+    // Matches a menu item's display name by Name (substring, case-insensitive, like window titles), any item by ControlType "MenuItem", or one item by the Id WrapMenuItem gave it.
+    private static bool MatchesMenuItem(string name, string id, Locator locator) => locator.Strategy switch
     {
         LocatorStrategy.Name => name.Contains(locator.Value, StringComparison.OrdinalIgnoreCase),
         LocatorStrategy.ControlType => locator.Value.Equals("MenuItem", StringComparison.OrdinalIgnoreCase),
+        LocatorStrategy.RuntimeId => id == locator.Value,
         _ => false,
     };
 
+    // The Id a native menu item's handle carries, which Locator.ByRuntimeId finds it again by.
+    private static string MenuItemId(IntPtr menu, int position) => $"hmenu:{menu}:{position}";
+
     // Wraps one native menu item as an ElementHandle whose NativeHandle (NativeMenuItem) lets ElementInputHelpers re-read it live.
     private ElementHandle WrapMenuItem(IntPtr popupWindow, IntPtr menu, int position, NativeMethods.NativeMenuItemInfo info, int processId) =>
-        new($"hmenu:{menu}:{position}", "win32", new NativeMenuItem(popupWindow, menu, position))
+        new(MenuItemId(menu, position), "win32", new NativeMenuItem(popupWindow, menu, position))
         {
             Name = MenuItemDisplayName(info.RawText!),
             ControlType = "MenuItem",
@@ -192,9 +196,10 @@ public sealed class Win32Provider : IElementProvider, IElementIdentity
 
     // ---- Private helpers ----
 
-    // Returns true when the windowHandle's title (Name strategy) or class name (ClassName strategy) matches the locator value.
+    // Returns true when the windowHandle's title (Name strategy), class name (ClassName strategy) or handle Id (RuntimeId strategy, as WrapWindowHandle writes it) matches the locator value.
     private static bool Matches(IntPtr windowHandle, Locator locator) => locator.Strategy switch
     {
+        LocatorStrategy.RuntimeId => locator.Value == WindowId(windowHandle),
         LocatorStrategy.Name => NativeMethods.GetWindowTitle(windowHandle).Contains(locator.Value, StringComparison.OrdinalIgnoreCase),
         LocatorStrategy.ClassName => NativeMethods.GetWindowClassName(windowHandle).Equals(locator.Value, StringComparison.OrdinalIgnoreCase),
         _ => false,
@@ -205,7 +210,7 @@ public sealed class Win32Provider : IElementProvider, IElementIdentity
     {
         var (rect, rectOk) = GetRect(windowHandle);
         NativeMethods.GetWindowThreadProcessId(windowHandle, out var processId);
-        return new($"hwnd:{windowHandle}", "win32", windowHandle)
+        return new(WindowId(windowHandle), "win32", windowHandle)
         {
             Name = NativeMethods.GetWindowTitle(windowHandle),
             ClassName = NativeMethods.GetWindowClassName(windowHandle),
@@ -219,9 +224,12 @@ public sealed class Win32Provider : IElementProvider, IElementIdentity
         };
     }
 
+    // The Id a window's handle and snapshot node carry, which Locator.ByRuntimeId finds it again by.
+    private static string WindowId(IntPtr windowHandle) => $"hwnd:{windowHandle}";
+
     // Builds an ElementSnapshot for windowHandle with the given children list.
     private static ElementSnapshot BuildSnapshot(IntPtr windowHandle, IReadOnlyList<ElementSnapshot> children) =>
-        new($"hwnd:{windowHandle}", NativeMethods.GetWindowTitle(windowHandle), null, NativeMethods.GetWindowClassName(windowHandle), null, GetRect(windowHandle).Rect, children);
+        new(WindowId(windowHandle), NativeMethods.GetWindowTitle(windowHandle), null, NativeMethods.GetWindowClassName(windowHandle), null, GetRect(windowHandle).Rect, children);
 
     // Returns windowHandle's current bounding rectangle in physical screen coordinates, and whether GetWindowRect actually succeeded — a stale/closed handle returns false with a zeroed rect.
     internal static (Rect Rect, bool Success) GetRect(IntPtr windowHandle)

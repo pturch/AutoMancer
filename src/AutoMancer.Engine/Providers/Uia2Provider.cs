@@ -129,12 +129,8 @@ public sealed class Uia2Provider : IElementProvider, IElementIdentity
                 if (matches.Count == 0)
                     ElementInputHelpers.ThrowIfScopeGone(scope, null);
 
-                var results = new List<ElementHandle>(matches.Count);
-                foreach (AutomationElement match in matches)
-                    if (Wrap(match) is { } wrapped)
-                        results.Add(wrapped);
-
-                return (IReadOnlyList<ElementHandle>)results;
+                // A match that times out is skipped, so one slow match doesn't lose the rest.
+                return (IReadOnlyList<ElementHandle>)PropertyReader.WrapReadable(matches.Cast<AutomationElement>(), Wrap, timeouts: []);
             }
             catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or COMException)
             {
@@ -270,41 +266,28 @@ public sealed class Uia2Provider : IElementProvider, IElementIdentity
 
     private static readonly Uia2Operator _op = new();
 
-    // Wraps a live UIA2 element as an ElementHandle; null only if identity can't be read — a single failed property just leaves that field blank.
+    // Wraps a live UIA2 element as an ElementHandle; null only if identity can't be read; a property the provider fails leaves only that field blank.
     internal ElementHandle? Wrap(AutomationElement element)
     {
-        string id = "", name = "", automationId = "", className = "", controlTypeName = "Unknown";
-        Rect rect = default;
-        bool isEnabled = false, isOffscreen = false;
-        var processId = 0;
-        try
-        {
-            id = GetRuntimeId(element);
-            var props = element.Current;
-            name = props.Name;
-            automationId = props.AutomationId;
-            className = props.ClassName;
-            controlTypeName = ControlTypeNames.GetValueOrDefault(props.ControlType.Id, "Unknown");
-            rect = ToRect(props.BoundingRectangle);
-            isEnabled = props.IsEnabled;
-            isOffscreen = props.IsOffscreen;
-            processId = props.ProcessId;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or COMException) { }
-
+        string id;
+        // Without an identity it is treated as not found; a TimeoutException is let through, since the app not answering says nothing about whether the element is there.
+        try { id = GetRuntimeId(element); }
+        catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or COMException) { return null; }
         if (id.Length == 0)
-            return null; // couldn't even establish identity — treat the same as not found
+            return null;
 
+        var reader = new PropertyReader();
         return new ElementHandle(id, "uia2", element)
         {
-            Name = name,
-            AutomationId = automationId,
-            ClassName = className,
-            ControlType = controlTypeName,
-            BoundingRect = rect,
-            IsEnabled = isEnabled,
-            IsOffscreen = isOffscreen,
-            ProcessId = processId,
+            Name = reader.Read(() => element.Current.Name, ""),
+            AutomationId = reader.Read(() => element.Current.AutomationId, ""),
+            ClassName = reader.Read(() => element.Current.ClassName, ""),
+            ControlType = reader.Read(() => ControlTypeNames.GetValueOrDefault(element.Current.ControlType.Id, "Unknown"), "Unknown"),
+            BoundingRect = reader.Read(() => ToRect(element.Current.BoundingRectangle), default),
+            IsEnabled = reader.Read(() => element.Current.IsEnabled, false),
+            IsOffscreen = reader.Read(() => element.Current.IsOffscreen, false),
+            ProcessId = reader.Read(() => element.Current.ProcessId, 0),
+            ReadTimedOut = reader.TimedOut, // last, once every read above has run
             Provider = this,
             Operator = _op,
         };
@@ -313,6 +296,6 @@ public sealed class Uia2Provider : IElementProvider, IElementIdentity
     // Converts a UIA2 RuntimeId (int array) into the dotted string ID AutoMancer uses for ElementHandle.Id.
     private static string GetRuntimeId(AutomationElement element) => string.Join(".", element.GetRuntimeId());
 
-    // Converts a System.Windows.Rect into AutoMancer's Rect struct.
-    internal static Rect ToRect(System.Windows.Rect rect) => new(rect.X, rect.Y, rect.Width, rect.Height);
+    // Converts a System.Windows.Rect into AutoMancer's Rect struct; UIA2 reports an element with no on-screen box as Rect.Empty (+∞, +∞, −∞, −∞), which becomes all zeros, as UIA3 reports it, since infinities can't be written as JSON.
+    internal static Rect ToRect(System.Windows.Rect rect) => rect.IsEmpty ? default : new(rect.X, rect.Y, rect.Width, rect.Height);
 }

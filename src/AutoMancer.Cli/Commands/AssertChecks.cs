@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using AutoMancer.Engine;
 using AutoMancer.Engine.Core;
 using AutoMancer.Engine.Diagnostics;
+using AutoMancer.Engine.Errors;
 
 namespace AutoMancer.Cli.Commands;
 
@@ -25,6 +26,9 @@ internal sealed record ParsedCheck(string Name, CheckKind Kind, CheckOp Op, bool
 // Parses and evaluates the --check expression language used by 'assert'.
 internal static class AssertChecks
 {
+    private const string TimedOut = "the search timed out before finishing";
+    private const string ReadTimedOut = "the app timed out while the element was being read";
+
     private static readonly Dictionary<string, CheckKind> Kinds = new()
     {
         ["exists"] = CheckKind.Bool, ["enabled"] = CheckKind.Bool, ["visible"] = CheckKind.Bool, ["clickable"] = CheckKind.Bool,
@@ -35,6 +39,9 @@ internal static class AssertChecks
 
     // True for checks that run on the whole window without a locator.
     internal static bool IsWindowLevel(ParsedCheck c) => c.Name == "stable";
+
+    // True for checks judged on the properties read when the element was found, which are blank where that read timed out.
+    private static bool ReadsProperties(ParsedCheck c) => c.Name is "enabled" or "visible" or "clickable" or "name" or "automation-id" or "class-name" or "control-type";
 
     // True for the check that asserts absence (!exists / exists=false).
     internal static bool IsAbsent(ParsedCheck c) => c.Name == "exists" && !c.Want;
@@ -121,6 +128,22 @@ internal static class AssertChecks
                 System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
     }
 
+    // Waits for target to disappear and reports how that went as an exists check; a search that never finished is reported as unknown, since the element wasn't seen.
+    internal static async Task<AssertCheck> WaitUntilAbsentAsync(App app, Locator target, CancellationToken ct)
+    {
+        try
+        {
+            await app.WaitUntilGoneAsync(target, ct);
+            return new("exists", false, false, true);
+        }
+        catch (ElementStillPresentError ex)
+        {
+            if (ex.SearchTimedOut)
+                return new("exists", false, null, false, TimedOut);
+            return new("exists", false, true, false);
+        }
+    }
+
     // Finds the element fresh (so retries see current state) and evaluates every check once; a locator with no element-level checks still asserts existence.
     internal static async Task<List<AssertCheck>> EvaluateAsync(App app, ScopedLocator? target, IReadOnlyList<ParsedCheck> checks, int stableTimeoutMs, CancellationToken ct)
     {
@@ -140,6 +163,13 @@ internal static class AssertChecks
         // Step 2: evaluate each requested check in order, appending one result per check.
         foreach (var c in checks)
         {
+            // Blanks would pass for "not visible" or "disabled", so the check fails as unknown instead, and assert tries again until its --timeout.
+            if (el is { ReadTimedOut: true } && ReadsProperties(c))
+            {
+                results.Add(new(c.Label, c.Kind == CheckKind.Text ? c.Value : c.Want, null, false, ReadTimedOut));
+                continue;
+            }
+
             switch (c.Name)
             {
                 // Presence is implicit (FindAsync above found it or threw); only absence inside a scope is checked here, since the engine can't wait for absence within a scope.
@@ -148,7 +178,10 @@ internal static class AssertChecks
                     {
                         await app.FindAsync(target!.Scope!, ct); // the scope must exist, so a typo in it can't pass vacuously
                         var present = await target.CountAsync(app, ct);
-                        results.Add(new("exists", false, present > 0, present == 0));
+                        if (present is null)
+                            results.Add(new("exists", false, null, false, TimedOut));
+                        else
+                            results.Add(new("exists", false, present > 0, present == 0));
                     }
                     break;
                 // Engine's own enabled rule (not reported disabled).
@@ -195,7 +228,10 @@ internal static class AssertChecks
                 // Number of elements the locator matches, inside the scope when there is one; needs no element to exist.
                 case "count":
                     var count = await target!.CountAsync(app, ct);
-                    results.Add(new(c.Label, c.Number, count, count == c.Number));
+                    if (count is null)
+                        results.Add(new(c.Label, c.Number, null, false, TimedOut));
+                    else
+                        results.Add(new(c.Label, c.Number, count, count == c.Number));
                     break;
                 // Window or element has stopped visibly changing, within the time left on the assert's timeout.
                 default: // stable

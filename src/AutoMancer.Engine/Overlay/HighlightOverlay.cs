@@ -19,7 +19,7 @@ public static class HighlightOverlay
         ct.WaitHandle.WaitOne();
     }
 
-    // Moves the frame to whatever element the tracker reports, starting the tracker itself, until ct is cancelled or the tracker fails.
+    // Moves the frame to whatever element the tracker reports, starting the tracker itself, until ct is cancelled, or throws the tracker's failure.
     public static void Run(HoverTracker tracker, CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -31,15 +31,18 @@ public static class HighlightOverlay
             else handle.Show(element.BoundingRect);
         };
         tracker.ElementChanged += follow;
-        // Ordinary cancellation ends the tracker without faulting it, so only a real failure reaches here.
+        // Ordinary cancellation ends the tracker without faulting it, so only a real failure reaches here; it is rethrown to the caller once the frame is closed.
+        Exception? failure = null;
         var run = tracker.RunAsync(stop.Token).ContinueWith(task =>
         {
-            Console.Error.WriteLine($"tracker failed: {task.Exception?.GetBaseException().Message}");
+            failure = task.Exception!.GetBaseException();
             stop.Cancel();
         }, TaskContinuationOptions.OnlyOnFaulted);
         try { stop.Token.WaitHandle.WaitOne(); }
         finally { tracker.ElementChanged -= follow; }
         _ = run;
+        if (failure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     // The frame and the thread that owns it; the frame's windows must be created, pumped and destroyed on that one thread.

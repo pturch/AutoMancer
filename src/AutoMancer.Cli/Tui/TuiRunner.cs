@@ -118,7 +118,9 @@ internal sealed class TuiRunner
             _tracker.WindowChanged -= OnWindow;
             _tracker.ElementChanged -= OnElement;
             _recorder.Stop();
-            _extras?.Cancel();
+            // Under the lock: the worker may still be in ScheduleExtras, disposing _extras, and a throw here would skip putting the terminal back.
+            lock (_gate)
+                _extras?.Cancel();
             // A faulted task was already rethrown by the loop; swallowing it here lets the clean-up below still put the terminal back.
             try { if (tracking is not null) await tracking; } catch (Exception) { }
             try { if (worker is not null) await worker; } catch (Exception) { }
@@ -253,9 +255,11 @@ internal sealed class TuiRunner
         _dirty = true;
     }
 
+    // Win32 GetForegroundWindow: the window the user is typing into, normally the terminal running the TUI.
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
+    // Win32 GetWindowRect: a window's bounds in physical screen pixels.
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr window, out ScreenRect rect);
 
@@ -449,6 +453,11 @@ internal sealed class TuiRunner
             lock (_gate)
                 _model.Message = $"No element matches {query}";
         }
+        catch (TimeoutException)
+        {
+            lock (_gate)
+                _model.Message = $"The search timed out before finishing: {query}";
+        }
         UpdateOverlay();
         ScheduleExtras(DwellMs);
     }
@@ -544,7 +553,7 @@ internal sealed class TuiRunner
         });
     }
 
-    // Appends the settled element to the log, with its suggested locator when key 5 is on; a failed write shows in the status bar.
+    // Appends the settled element to the log, with its suggested locator when key 5 is on; a failed write or suggestion shows in the status bar, since nothing awaits this.
     private async Task RecordAsync(ElementHandle element, CancellationToken lifetime)
     {
         try
@@ -559,10 +568,10 @@ internal sealed class TuiRunner
                 entry += "  " + DetailFormatter.Pair(suggestion);
             await File.AppendAllTextAsync(path, entry + Environment.NewLine, lifetime);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             lock (_gate)
-                _model.Message = $"Can't write the log: {ex.Message}";
+                _model.Message = ex is IOException or UnauthorizedAccessException ? $"Can't write the log: {ex.Message}" : $"Can't record this element: {ex.Message}";
             _dirty = true;
         }
     }

@@ -92,20 +92,27 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
 
     // ---- IElementProvider implementation (public) + supporting private helpers ----
 
-    // Resolves the session's root: its RootElement (null if another provider wrapped it — never the window instead, which would search outside the popup), else its window's element; null if that handle is invalid or destroyed (ElementFromHandle can throw COMException for one). Throws StaleElementError only for a closed RootElement.
+    // Resolves the session's root: its RootElement (null if another provider wrapped it — never the window instead, which would search outside the popup), else its window's element; null if that handle is invalid or destroyed (ElementFromHandle can throw COMException for one). Throws StaleElementError only for a closed RootElement; a timeout propagates.
     private static IUIAutomationElement? TryGetRoot(AppSession session)
     {
         session.ThrowIfRootClosed();
         if (session.RootElement is { } root)
             return root.NativeHandle as IUIAutomationElement;
         try { return Automation.ElementFromHandle(session.RootWindowHandle); }
-        catch (COMException) { return null; }
+        catch (COMException ex) when (!PropertyReader.IsTimeout(ex)) { return null; }
     }
 
-    // Finds the first descendant of scope (or the session's root window when scope is null) matching the locator; null if none match or the strategy is unsupported, but throws StaleElementError when a non-null scope is itself gone. AutoMancerXPath/AutoMancerPath ignore scope and always search from the session root.
+    // Runs search on a worker thread, turning UIA3's timeout into the TimeoutException UIA2 raises, so the resolver can tell an unfinished search from an empty one.
+    internal static Task<T> SearchAsync<T>(Func<T> search, CancellationToken ct) => Task.Run(() =>
+    {
+        try { return search(); }
+        catch (COMException ex) when (PropertyReader.IsTimeout(ex)) { throw new TimeoutException("The UI Automation search timed out before finishing.", ex); }
+    }, ct);
+
+    // Finds the first descendant of scope (or the session's root window when scope is null) matching the locator; null if none match or the strategy is unsupported, but throws StaleElementError when a non-null scope is itself gone and TimeoutException when the search didn't finish. AutoMancerXPath/AutoMancerPath ignore scope and always search from the session root.
     private Task<ElementHandle?> FindFirstAsync(ElementHandle? scope, Locator locator, AppSession session, CancellationToken ct)
     {
-        return Task.Run(() =>
+        return SearchAsync(() =>
         {
             if (locator.Strategy == LocatorStrategy.AutoMancerXPath)
                 return FindByXPath(locator.Value, session);
@@ -132,7 +139,7 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
 
                 return Wrap(found); // a match was located, but Wrap can still be null if it went stale before we could read it
             }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            catch (Exception ex) when ((ex is COMException or InvalidOperationException) && !PropertyReader.IsTimeout(ex))
             {
                 ElementInputHelpers.ThrowIfScopeGone(scope, ex);
                 return null;
@@ -140,10 +147,10 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
         }, ct);
     }
 
-    // Finds every descendant of scope (or the session's root window when scope is null) matching the locator; empty if none match or a dynamic app invalidates an element mid-search, but throws StaleElementError when a non-null scope is itself gone. AutoMancerXPath/AutoMancerPath ignore scope and always search from the session root.
+    // Finds every descendant of scope (or the session's root window when scope is null) matching the locator; empty if none match or a dynamic app invalidates an element mid-search, but throws StaleElementError when a non-null scope is itself gone and TimeoutException when the search didn't finish. AutoMancerXPath/AutoMancerPath ignore scope and always search from the session root.
     private Task<IReadOnlyList<ElementHandle>> FindAllAsync(ElementHandle? scope, Locator locator, AppSession session, CancellationToken ct)
     {
-        return Task.Run(() =>
+        return SearchAsync(() =>
         {
             if (locator.Strategy == LocatorStrategy.AutoMancerXPath)
                 return (IReadOnlyList<ElementHandle>)FindAllByXPath(locator.Value, session);
@@ -167,14 +174,12 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
                 if (matches is null)
                     return (IReadOnlyList<ElementHandle>)Array.Empty<ElementHandle>();
 
-                var results = new List<ElementHandle>(matches.Length);
-                for (int i = 0; i < matches.Length; i++)
-                    if (Wrap(matches.GetElement(i)) is { } wrapped)
-                        results.Add(wrapped);
-
-                return (IReadOnlyList<ElementHandle>)results;
+                var elements = new List<IUIAutomationElement>();
+                for (var i = 0; i < matches.Length; i++)
+                    elements.Add(matches.GetElement(i));
+                return (IReadOnlyList<ElementHandle>)WrapMatches(elements, timeouts: []);
             }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            catch (Exception ex) when ((ex is COMException or InvalidOperationException) && !PropertyReader.IsTimeout(ex))
             {
                 // A descendant invalidated mid-search can throw too — blame the scope only if it's actually the one that's gone.
                 ElementInputHelpers.ThrowIfScopeGone(scope, ex);
@@ -204,7 +209,7 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
     // Snapshots the element tree rooted at the session's window, walking up to MaxTreeDepth levels deep.
     public Task<IReadOnlyList<ElementSnapshot>> SnapshotTreeAsync(AppSession session, CancellationToken ct = default)
     {
-        return Task.Run(() =>
+        return SearchAsync(() =>
         {
             var root = TryGetRoot(session);
             if (root is null)
@@ -219,7 +224,7 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
         a.NativeHandle is IUIAutomationElement x && b.NativeHandle is IUIAutomationElement y && Automation.CompareElements(x, y) != 0;
 
     // Snapshots the tree in one walk, recording live elements beside their nodes, and returns it with the Id of the node UIA says is target.
-    Task<(IReadOnlyList<ElementSnapshot> Tree, string TargetId)?> IElementIdentity.SnapshotLocatingAsync(ElementHandle target, AppSession session, CancellationToken ct = default) => Task.Run(() =>
+    Task<(IReadOnlyList<ElementSnapshot> Tree, string TargetId)?> IElementIdentity.SnapshotLocatingAsync(ElementHandle target, AppSession session, CancellationToken ct = default) => SearchAsync(() =>
     {
         if (target.NativeHandle is not IUIAutomationElement native || TryGetRoot(session) is not { } root)
             return ((IReadOnlyList<ElementSnapshot> Tree, string TargetId)?)null;
@@ -229,8 +234,19 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
         return index < 0 ? null : ([snapshot], snapshot.DescendantsAndSelf().ElementAt(index).Id);
     }, ct);
 
-    // Recursively builds a snapshot of an element and its children (defensive reads, since dynamic apps like Task Manager can invalidate elements mid-walk), stopping at MaxTreeDepth.
-    private static ElementSnapshot WalkTree(IUIAutomationElement element, IUIAutomationTreeWalker walker, int depth, List<IUIAutomationElement>? live = null)
+    // Records ex when it's a timeout, so a search that skipped what it couldn't read knows its empty result isn't an answer.
+    private static void NoteTimeout(Exception ex, List<Exception>? timeouts)
+    {
+        if (PropertyReader.IsTimeout(ex))
+            timeouts?.Add(ex);
+    }
+
+    // Wraps the matches that can still be read, as PropertyReader.WrapReadable describes.
+    internal List<ElementHandle> WrapMatches(IEnumerable<IUIAutomationElement> matches, List<Exception> timeouts) =>
+        PropertyReader.WrapReadable(matches, Wrap, timeouts);
+
+    // Recursively builds a snapshot of an element and its children (defensive reads, since dynamic apps like Task Manager can invalidate elements mid-walk), stopping at MaxTreeDepth; a timeout leaves a gap like any other failed read, and is added to timeouts if given.
+    internal static ElementSnapshot WalkTree(IUIAutomationElement element, IUIAutomationTreeWalker walker, int depth, List<IUIAutomationElement>? live = null, List<Exception>? timeouts = null)
     {
         // Pre-order, before the children, so an element's index here equals its flat index in the snapshot.
         live?.Add(element);
@@ -238,12 +254,12 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
         if (depth < MaxTreeDepth)
         {
             IUIAutomationElement? child = null;
-            try { child = walker.GetFirstChildElement(element); } catch { }
+            try { child = walker.GetFirstChildElement(element); } catch (Exception ex) { NoteTimeout(ex, timeouts); }
             while (child is not null)
             {
-                try { children.Add(WalkTree(child, walker, depth + 1, live)); } catch { }
+                try { children.Add(WalkTree(child, walker, depth + 1, live, timeouts)); } catch (Exception ex) { NoteTimeout(ex, timeouts); }
                 IUIAutomationElement? next = null;
-                try { next = walker.GetNextSiblingElement(child); } catch { }
+                try { next = walker.GetNextSiblingElement(child); } catch (Exception ex) { NoteTimeout(ex, timeouts); }
                 child = next;
             }
         }
@@ -261,7 +277,7 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
             controlTypeId = element.CurrentControlType;
             rect = element.CurrentBoundingRectangle;
         }
-        catch { }
+        catch (Exception ex) { NoteTimeout(ex, timeouts); }
 
         return new ElementSnapshot(
             id,
@@ -285,26 +301,28 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
         var root = TryGetRoot(session);
         if (root is null) return [];
         var live = new List<IUIAutomationElement>();
-        var snapshot = WalkTree(root, Automation.ControlViewWalker, 0, live);
-        return XPathEvaluator.Evaluate(xpath, [snapshot]).Order().Select(i => Wrap(live[i])).OfType<ElementHandle>().ToList();
+        var timeouts = new List<Exception>();
+        var snapshot = WalkTree(root, Automation.ControlViewWalker, 0, live, timeouts);
+        return WrapMatches(XPathEvaluator.Evaluate(xpath, [snapshot]).Order().Select(i => live[i]), timeouts);
     }
 
     // Resolves a tree-path locator ("Window > Pane[2] > Button[\"OK\"]") by walking live children segment by segment; returns the first match at the deepest level.
     private ElementHandle? FindByPath(string path, AppSession session)
     {
-        var candidates = ResolvePathCandidates(AutoMancerPathParser.Parse(path), session);
-        return candidates.Count > 0 ? Wrap(candidates[0]) : null;
+        var timeouts = new List<Exception>();
+        var candidates = ResolvePathCandidates(AutoMancerPathParser.Parse(path), session, timeouts);
+        return WrapMatches(candidates.Take(1), timeouts).FirstOrDefault();
     }
 
     // Resolves a tree-path locator like FindByPath, returning every match at the deepest level.
     private List<ElementHandle> FindAllByPath(string path, AppSession session)
     {
-        var candidates = ResolvePathCandidates(AutoMancerPathParser.Parse(path), session);
-        return candidates.Select(Wrap).OfType<ElementHandle>().ToList();
+        var timeouts = new List<Exception>();
+        return WrapMatches(ResolvePathCandidates(AutoMancerPathParser.Parse(path), session, timeouts), timeouts);
     }
 
-    // Walks the tree from the root (which the first segment must match) through each later segment against direct children of every prior match — all matches when Index is unset, only the one at Index when it is.
-    private static List<IUIAutomationElement> ResolvePathCandidates(IReadOnlyList<PathSegment> segments, AppSession session)
+    // Walks the tree from the root (which the first segment must match) through each later segment against direct children of every prior match — all matches when Index is unset, only the one at Index when it is; children that time out are skipped and noted in timeouts.
+    private static List<IUIAutomationElement> ResolvePathCandidates(IReadOnlyList<PathSegment> segments, AppSession session, List<Exception> timeouts)
     {
         var root = TryGetRoot(session);
         if (root is null || segments.Count == 0 || !SegmentMatches(root, segments[0]))
@@ -317,7 +335,7 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
             var next = new List<IUIAutomationElement>();
             foreach (var candidate in candidates)
             {
-                var matches = ChildrenMatching(candidate, segment);
+                var matches = ChildrenMatching(candidate, segment, Automation.ControlViewWalker, timeouts);
                 if (segment.Index is int index)
                 {
                     if (index >= 0 && index < matches.Count) next.Add(matches[index]);
@@ -341,17 +359,17 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
         return segment.Name is null || element.CurrentName == segment.Name;
     }
 
-    // Returns parent's direct children whose control type/name satisfy segment, in tree order (defensive reads — a dynamic app can invalidate a child mid-walk).
-    private static List<IUIAutomationElement> ChildrenMatching(IUIAutomationElement parent, PathSegment segment)
+    // Returns parent's direct children whose control type/name satisfy segment, in tree order (defensive reads — a dynamic app can invalidate a child mid-walk), adding any timeout to timeouts.
+    internal static List<IUIAutomationElement> ChildrenMatching(IUIAutomationElement parent, PathSegment segment, IUIAutomationTreeWalker walker, List<Exception> timeouts)
     {
         var result = new List<IUIAutomationElement>();
         IUIAutomationElement? child = null;
-        try { child = Automation.ControlViewWalker.GetFirstChildElement(parent); } catch (Exception ex) when (ex is COMException or InvalidOperationException) { return result; }
+        try { child = walker.GetFirstChildElement(parent); } catch (Exception ex) when (ex is COMException or InvalidOperationException) { NoteTimeout(ex, timeouts); }
         while (child is not null)
         {
-            try { if (SegmentMatches(child, segment)) result.Add(child); } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            try { if (SegmentMatches(child, segment)) result.Add(child); } catch (Exception ex) when (ex is COMException or InvalidOperationException) { NoteTimeout(ex, timeouts); }
             IUIAutomationElement? next = null;
-            try { next = Automation.ControlViewWalker.GetNextSiblingElement(child); } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            try { next = walker.GetNextSiblingElement(child); } catch (Exception ex) when (ex is COMException or InvalidOperationException) { NoteTimeout(ex, timeouts); }
             child = next;
         }
         return result;
@@ -411,40 +429,28 @@ public sealed class Uia3Provider : IElementProvider, IElementIdentity
 
     private static readonly Uia3Operator _op = new();
 
-    // Wraps a live UIA3 element as an ElementHandle; null only if identity can't be read — a single failed property just leaves that field blank.
+    // Wraps a live UIA3 element as an ElementHandle; null only if identity can't be read, though a timeout reading it propagates; a property the provider fails leaves only that field blank.
     internal ElementHandle? Wrap(IUIAutomationElement element)
     {
-        string id = "", name = "", automationId = "", className = "", controlTypeName = "Unknown";
-        Rect rect = default;
-        bool isEnabled = false, isOffscreen = false;
-        var processId = 0;
-        try
-        {
-            id = GetRuntimeId(element);
-            name = element.CurrentName;
-            automationId = element.CurrentAutomationId;
-            className = element.CurrentClassName;
-            controlTypeName = ControlTypeNames.GetValueOrDefault(element.CurrentControlType, "Unknown");
-            rect = ToRect(element.CurrentBoundingRectangle);
-            isEnabled = element.CurrentIsEnabled != 0;
-            isOffscreen = element.CurrentIsOffscreen != 0;
-            processId = element.CurrentProcessId;
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-
+        // Couldn't even establish identity — treat the same as not found.
+        string id;
+        try { id = GetRuntimeId(element); }
+        catch (Exception ex) when ((ex is COMException or InvalidOperationException) && !PropertyReader.IsTimeout(ex)) { return null; }
         if (id.Length == 0)
-            return null; // couldn't even establish identity — treat the same as not found
+            return null;
 
+        var reader = new PropertyReader();
         return new ElementHandle(id, "uia3", element)
         {
-            Name = name,
-            AutomationId = automationId,
-            ClassName = className,
-            ControlType = controlTypeName,
-            BoundingRect = rect,
-            IsEnabled = isEnabled,
-            IsOffscreen = isOffscreen,
-            ProcessId = processId,
+            Name = reader.Read(() => element.CurrentName, ""),
+            AutomationId = reader.Read(() => element.CurrentAutomationId, ""),
+            ClassName = reader.Read(() => element.CurrentClassName, ""),
+            ControlType = reader.Read(() => ControlTypeNames.GetValueOrDefault(element.CurrentControlType, "Unknown"), "Unknown"),
+            BoundingRect = reader.Read(() => ToRect(element.CurrentBoundingRectangle), default),
+            IsEnabled = reader.Read(() => element.CurrentIsEnabled != 0, false),
+            IsOffscreen = reader.Read(() => element.CurrentIsOffscreen != 0, false),
+            ProcessId = reader.Read(() => element.CurrentProcessId, 0),
+            ReadTimedOut = reader.TimedOut, // last, once every read above has run
             Provider = this,
             Operator = _op,
         };

@@ -21,6 +21,13 @@ public sealed class AppSessionTests
         await Assert.ThrowsAsync<AppLaunchError>(() => AppSession.AttachByPidAsync(pid));
     }
 
+    // A handle that names no window can't be attached to, and says so as an AppLaunchError.
+    [Fact]
+    public async Task AttachByWindowAsync_InvalidHandle_ThrowsAppLaunchError()
+    {
+        await Assert.ThrowsAsync<AppLaunchError>(() => AppSession.AttachByWindowAsync((IntPtr)0x7FFF_FFF0));
+    }
+
     [Fact]
     public async Task AttachByTitleAsync_NoMatchingTitle_ThrowsAppLaunchError()
     {

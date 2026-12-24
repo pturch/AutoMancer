@@ -1,6 +1,7 @@
 // Copyright (c) AutoMancer Contributors. Licensed under the Apache License, Version 2.0.
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using AutoMancer.Cli.Commands;
 using AutoMancer.Engine;
 using AutoMancer.Engine.Core;
 using AutoMancer.Engine.Providers;
@@ -121,6 +122,39 @@ public sealed class PointCommandIntegrationTests(PointCommandIntegrationTests.Gr
         AssertAppAliveAndTargetUnchanged(saved);
     }
 
+    // inspect --details prints the pointed-at checkbox's value and pattern state, attaching to the window the pointer is over.
+    [Fact]
+    public async Task InspectAt_WithDetails_PrintsTheElementsPatternState()
+    {
+        InspectCommand.ForcePlainOutput = true;
+        var makeTracker = InspectCommand.TrackerFactory;
+        // Console.Out can't be read back while the command runs, so a writer the test can poll replaces it once the command has started.
+        var output = new StringWriter();
+        InspectCommand.TrackerFactory = pinned => { Console.SetOut(output); return makeTracker(pinned); };
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var run = Task.Run(() => CliTestHelper.RunUntilCancelledAsync(InspectCommand.Build(), cts.Token, "--at", host.Point, "--details"));
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (!output.ToString().Contains("Toggle (ToggleState="))
+            {
+                Assert.True(DateTime.UtcNow < deadline, "inspect --details never printed the Toggle pattern.");
+                await Task.Delay(20);
+            }
+            cts.Cancel();
+            var (_, stderr, exitCode) = await run;
+
+            Assert.True(exitCode == 0, stderr);
+            Assert.Contains("loggingCheck", output.ToString());
+            Assert.Contains("Pattern:      Toggle (ToggleState=", output.ToString());
+        }
+        finally
+        {
+            InspectCommand.ForcePlainOutput = false;
+            InspectCommand.TrackerFactory = makeTracker;
+        }
+    }
+
     // The bounds of every highlight strip window on the desktop right now.
     private static List<(int X, int Y, int W, int H)> FrameStrips()
     {
@@ -149,12 +183,15 @@ public sealed class PointCommandIntegrationTests(PointCommandIntegrationTests.Gr
         Assert.Equal(saved, CliState.Load().Target);
     }
 
+    // Win32 SetForegroundWindow: brings the GridHost window to the front.
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
 
+    // Win32 GetForegroundWindow: shows whether the overlay took focus.
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
+    // Win32 FindWindowEx: walks the overlay strip windows by class name.
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string? title);
 

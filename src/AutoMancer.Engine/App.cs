@@ -198,7 +198,7 @@ public class App : IAsyncDisposable
     public Task<ElementHandle> FindAsync(Locator locator, CancellationToken ct = default)
         => _resolver.FindAsync(locator, _session, ct);
 
-    // Finds all elements matching the locator in a single pass; returns empty if none match.
+    // Finds all elements matching the locator in a single pass; returns empty if none match, TimeoutException if nothing was found and a search timed out.
     public Task<IReadOnlyList<ElementHandle>> FindAllAsync(Locator locator, CancellationToken ct = default)
         => _resolver.FindAllAsync(locator, _session, ct);
 
@@ -206,7 +206,7 @@ public class App : IAsyncDisposable
     public Task<ElementHandle> FindScopedAsync(Locator locator, Locator scope, CancellationToken ct = default)
         => _resolver.FindScopedAsync(locator, _session, scope, ct);
 
-    // Finds all elements matching the locator within scope's subtree instead of the whole session; returns empty if none match — scope is resolved fresh as part of this call, and re-resolved per ReresolveOnStale if it dies before the search completes.
+    // Finds all elements matching the locator within scope's subtree instead of the whole session; returns empty if none match, TimeoutException if nothing was found and a search timed out — scope is resolved fresh as part of this call, and re-resolved per ReresolveOnStale if it dies before the search completes.
     public Task<IReadOnlyList<ElementHandle>> FindAllScopedAsync(Locator locator, Locator scope, CancellationToken ct = default)
         => _resolver.FindAllScopedAsync(locator, _session, scope, ct);
 
@@ -343,7 +343,9 @@ public class App : IAsyncDisposable
                 continue;
             foreach (var candidate in LocatorSuggester.Candidates(located.TargetId, located.Tree))
             {
-                var matches = await FindAllAsync(candidate.Locator, ct);
+                IReadOnlyList<ElementHandle> matches;
+                try { matches = await FindAllAsync(candidate.Locator, ct); }
+                catch (TimeoutException) { continue; } // Unverified, but the next candidate may still be.
                 if (matches.Count == 1 && owner.IsSameElement(matches[0], element))
                     return candidate;
             }
@@ -891,7 +893,7 @@ public class App : IAsyncDisposable
                 _ => null,
             };
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or System.Windows.Automation.ElementNotAvailableException)
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or System.Windows.Automation.ElementNotAvailableException or TimeoutException)
         {
             // Broad on purpose (not narrowed to the stale failures): this is not an action, so any failed read degrades to the same "can't tell you" null this method already returns for an unsupported pattern.
             return null;

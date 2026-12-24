@@ -19,6 +19,8 @@ public sealed class CalculatorSpatialLocatorIntegrationTests : IAsyncLifetime
         _app = await App.LaunchPackagedAsync(CalculatorAumid);
         var warmup = _app.WithOptions(new AppOptions { ProviderChain = ["uia3"], ImplicitWaitMs = 8_000 });
         await warmup.FindAsync(Locator.ByAutomationId("CalculatorResults"));
+        // The buttons slide into place as the window opens, and a spatial locator looks once, so it needs them to have stopped.
+        await _app.WaitForVisualStableAsync();
     }
 
     public async Task DisposeAsync()

@@ -27,6 +27,8 @@ public sealed class InteractabilityDemoTests(NotepadFixture fixture) : AutoMance
         await App.SetWindowStateAsync(WindowState.Minimized);
         try
         {
+            // SetWindowStateAsync returns before Windows has applied the state, so wait for it instead of racing the click's check.
+            await Expect().ToBeMinimizedAsync();
             await Assert.ThrowsAsync<WindowMinimizedError>(() => App.ClickAsync(Locator.ByControlType("Document")));
         }
         finally

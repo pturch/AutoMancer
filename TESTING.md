@@ -78,7 +78,7 @@ Asserting against an element you already resolved yourself doesn't retry. It che
 | `ToBeEnabledAsync()` | locator only | Not reported disabled; an unknown enabled state passes (the same rule actions wait on) |
 | `ToHaveText(string)` / `ToHaveTextAsync(string)` | element / locator | `Name` contains the substring |
 | `ToContainTextAsync(string)` | locator only | `Name` contains the substring |
-| `ToHaveCountAsync(int, timeoutMs?, pollIntervalMs?)` | locator only | Exactly that many elements match; waits for a list still populating, which `FindAllAsync` alone doesn't |
+| `ToHaveCountAsync(int, timeoutMs?, pollIntervalMs?)` | locator only | Exactly that many elements match; waits for a list still populating, which `FindAllAsync` alone doesn't. A search that times out without finding anything doesn't count as 0; see [What Waits and What Doesn't](README.md#what-waits-and-what-doesnt) |
 | `ToBeUnobscuredAsync(timeoutMs?, pollIntervalMs?)` / `ToBeObscuredAsync(...)` | locator only | A click at the element's center would / wouldn't reach it, via `App.IsUnobscuredAsync`; polls, since an overlay fading in or out can briefly report the old state |
 | `ToHaveValueAsync(string, timeoutMs?, pollIntervalMs?)` | locator only | The element's live value (not its `Name`) equals exactly. This is the one that reads what's actually typed into an editor. |
 | `ToMatchScreenshotAsync(path, maxDifferenceRatio?, timeoutMs?, pollIntervalMs?)` | app / locator | The window's (or element's) pixels match a stored baseline PNG within the ratio (default 1%). A missing baseline is recorded and the assertion fails so you review it. Same display scale only; see [Visual Stability and Baselines](README.md#visual-stability-and-baselines) for keeping captures stable |

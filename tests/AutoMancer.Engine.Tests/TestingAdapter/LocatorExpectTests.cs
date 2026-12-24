@@ -319,4 +319,44 @@ public sealed class LocatorExpectTests
         Assert.DoesNotContain("Screenshot:", ex.Message);
         Assert.DoesNotContain("screenshot capture failed", ex.Message);
     }
+
+    // An app over one provider whose FindElementsAsync times out timeouts times, then finishes empty.
+    private static App FakeAppTimingOut(int timeouts, int implicitWaitMs)
+    {
+        var provider = new Mock<IElementProvider>();
+        provider.SetupGet(p => p.ProviderName).Returns("uia3");
+        var calls = 0;
+        provider.Setup(p => p.FindElementAsync(TestLocator, Session, It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+        provider.Setup(p => p.FindElementsAsync(TestLocator, Session, It.IsAny<CancellationToken>()))
+            .Returns(() => calls++ < timeouts ? Task.FromException<IReadOnlyList<ElementHandle>>(new TimeoutException()) : Task.FromResult<IReadOnlyList<ElementHandle>>([]));
+        return App.CreateForTesting(Session, [provider.Object], new AppOptions { ProviderChain = ["uia3"], ImplicitWaitMs = implicitWaitMs, PollIntervalMs = 10, Logger = null });
+    }
+
+    // Expecting none can't pass on a search that never finished.
+    [Fact]
+    public async Task ToHaveCountAsync_ZeroButSearchTimesOut_FailsSayingSo()
+    {
+        var ex = await Assert.ThrowsAsync<ExpectFailedError>(() => Expect(FakeAppTimingOut(int.MaxValue, 50), TestLocator).ToHaveCountAsync(0));
+
+        Assert.Contains("timed out before finishing", ex.Message);
+    }
+
+    // A timed-out search is retried, so it passes once one finishes.
+    [Fact]
+    public async Task ToHaveCountAsync_SearchTimesOutThenFinishes_Passes() =>
+        await Expect(FakeAppTimingOut(1, 5_000), TestLocator).ToHaveCountAsync(0);
+
+    // Describing the failure doing its own search mustn't replace the assertion's error with a TimeoutException.
+    [Fact]
+    public async Task ToHaveNameAsync_SearchTimesOut_StillThrowsExpectFailedError()
+    {
+        var ex = await Assert.ThrowsAsync<ExpectFailedError>(() => Expect(FakeAppTimingOut(int.MaxValue, 50), TestLocator).ToHaveNameAsync("Submit"));
+
+        Assert.Contains("timed out before finishing", ex.Message);
+    }
+
+    // Expecting none of a relative locator used to pass whatever was on screen, since no provider understands one.
+    [Fact]
+    public async Task ToHaveCountAsync_RelativeLocator_ThrowsNotSupportedException() =>
+        await Assert.ThrowsAsync<NotSupportedException>(() => Expect(FakeApp(Handle(name: "Submit")), Locator.Near(TestLocator, SpatialDirection.RightOf)).ToHaveCountAsync(0));
 }

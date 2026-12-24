@@ -8,6 +8,8 @@ namespace AutoMancer.Testing;
 // Retry-asserting checks against a Locator — polls via App.WaitForAsync instead of racing a single FindAsync.
 public sealed class LocatorExpect
 {
+    private const string TimedOut = "the last search timed out before finishing";
+
     private readonly App _app;
     private readonly Locator _locator;
     private readonly ExpectOptions _options;
@@ -45,10 +47,10 @@ public sealed class LocatorExpect
         => PollOrFailAsync(() => _app.GetValueAsync(_locator, ct), v => v == expected, $"to have value \"{expected}\"",
             v => v is null ? "no matching element was ever found" : $"found value \"{v}\"", timeoutMs, pollIntervalMs, ct);
 
-    // Polls single-pass FindAllAsync until exactly expected elements match — the wait FindAllAsync itself leaves out; throws ExpectFailedError reporting the last count on timeout.
+    // Polls single-pass FindAllAsync until exactly expected elements match — the wait FindAllAsync itself leaves out, a search that times out counting as not yet; throws ExpectFailedError reporting the last count on timeout.
     public Task ToHaveCountAsync(int expected, int? timeoutMs = null, int? pollIntervalMs = null, CancellationToken ct = default)
-        => PollOrFailAsync(() => _app.FindAllAsync(_locator, ct), m => m.Count == expected, $"to have count {expected}",
-            m => $"found {m.Count}", timeoutMs, pollIntervalMs, ct);
+        => PollOrFailAsync(() => FindAllOrTimedOutAsync(ct), m => m?.Count == expected, $"to have count {expected}",
+            m => m is null ? TimedOut : $"found {m.Count}", timeoutMs, pollIntervalMs, ct);
 
     // Polls App.IsUnobscuredAsync until a click at the element's center would reach it — polled because overlays animate in and out, and Chromium's first hit-test after a change can be stale; throws ExpectFailedError on timeout.
     public Task ToBeUnobscuredAsync(int? timeoutMs = null, int? pollIntervalMs = null, CancellationToken ct = default)
@@ -88,10 +90,19 @@ public sealed class LocatorExpect
         }
     }
 
+    // FindAllAsync, with null for a search that timed out before finding anything.
+    private async Task<IReadOnlyList<ElementHandle>?> FindAllOrTimedOutAsync(CancellationToken ct)
+    {
+        try { return await _app.FindAllAsync(_locator, ct); }
+        catch (TimeoutException) { return null; }
+    }
+
     // Single-pass (no retry) lookup of the locator's current match, for a failure message that shows what was actually there.
     private async Task<string> DescribeActualAsync(CancellationToken ct)
     {
-        var matches = await _app.FindAllAsync(_locator, ct);
+        var matches = await FindAllOrTimedOutAsync(ct);
+        if (matches is null)
+            return TimedOut;
         if (matches.Count == 0)
             return "no matching element was ever found";
         var m = matches[0];

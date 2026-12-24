@@ -63,7 +63,7 @@ public static class CliSession
     // System.CommandLine's exit code for a run ended by Ctrl+C.
     private const int InterruptedExitCode = 130;
 
-    // Set once a streaming command (inspect) is running, since Ctrl+C is how it is meant to end and the host reports 130 without waiting for the command to finish.
+    // Set once a streaming command (inspect) is running in the current invocation, since Ctrl+C is how it is meant to end and the host reports 130 without waiting for the command to finish.
     private static bool _streamingRunning;
 
     // Whether --verbose was given for the command now running; set once per invocation before the body runs.
@@ -80,6 +80,8 @@ public static class CliSession
     public static async Task<int> InvokeAsync(RootCommand root, string[] args)
     {
         var parseResult = root.Parse(args);
+        // Only the invocation that actually runs a streaming command may turn its Ctrl+C into a clean exit.
+        _streamingRunning = false;
         if (parseResult.Errors.Count > 0 && parseResult.Action is ParseErrorAction)
             return ReportParseErrors(parseResult);
 

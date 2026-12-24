@@ -215,4 +215,19 @@ public sealed class OverlayFrameIntegrationTests
 
         Assert.Empty(AllStrips());
     }
+
+    // A tracker that fails while the frame follows it closes the frame and throws that failure at the caller, rather than returning as if it had been cancelled.
+    [Fact]
+    public async Task Run_TrackerFails_RemovesTheFrameAndThrowsTheFailure()
+    {
+        var before = AllStrips().Count;
+        var tracker = new HoverTracker(getCursor: () => (0, 0), getWindow: (_, _) => (IntPtr)1, getProcessId: _ => 1,
+            resolveElement: async (_, _, _) => { await Task.Yield(); throw new InvalidOperationException("tracker broke"); });
+
+        var failure = await OnThread(() => Record.Exception(() => HighlightOverlay.Run(tracker, CancellationToken.None)));
+
+        Assert.IsType<InvalidOperationException>(failure);
+        Assert.Equal("tracker broke", failure.Message);
+        Assert.Equal(before, AllStrips().Count);
+    }
 }

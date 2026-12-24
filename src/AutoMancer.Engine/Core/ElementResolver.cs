@@ -17,6 +17,9 @@ public sealed class ElementResolver
     // Set for app.Force's resolver, so every handle it returns skips the enabled/visible gate.
     internal bool Force { get; init; }
 
+    // What a wait's error adds when its last pass had a search that never finished.
+    private const string TimedOutHint = "The last search timed out before finishing";
+
     // ---- Construction ----
 
     // Orders providers by ElementProviderOptions.ProviderChain, dropping any chain entry with no matching provider.
@@ -33,6 +36,20 @@ public sealed class ElementResolver
             .ToList();
     }
 
+    // Runs one provider's search; Finished is false when it timed out, since a search that didn't finish says nothing about what's there.
+    private async Task<(bool Finished, T? Result)> TrySearchAsync<T>(string source, Func<Task<T>> search)
+    {
+        try
+        {
+            return (true, await search().ConfigureAwait(false));
+        }
+        catch (TimeoutException ex)
+        {
+            _logger?.Warn("Search timed out before finishing", new { provider = source, error = ex.Message });
+            return (false, default);
+        }
+    }
+
     // Copies this resolver's per-App settings onto a handle it returns, so actions can read them without taking separate parameters.
     private void ApplySettingsTo(ElementHandle handle)
     {
@@ -47,14 +64,15 @@ public sealed class ElementResolver
         var stopwatch = Stopwatch.StartNew();
         while (true)
         {
-            if (await find(ct).ConfigureAwait(false) is { } found)
+            var (finished, found) = await TrySearchAsync(source, () => find(ct)).ConfigureAwait(false);
+            if (found is not null)
             {
                 ApplySettingsTo(found);
                 _logger?.Info("Element resolved", new { provider = source, locator.Strategy, locator.Value, elapsedMs = stopwatch.ElapsedMilliseconds });
                 return found;
             }
             if (stopwatch.ElapsedMilliseconds >= _options.ImplicitWaitMs)
-                throw new ElementNotFoundError(locator, [source], (int)stopwatch.ElapsedMilliseconds);
+                throw new ElementNotFoundError(locator, [source], (int)stopwatch.ElapsedMilliseconds, hint: finished ? null : TimedOutHint);
             await Task.Delay(_options.PollIntervalMs, ct).ConfigureAwait(false);
         }
     }
@@ -101,22 +119,25 @@ public sealed class ElementResolver
 
     // ---- Finding a single element (public FindAsync/FindScopedAsync surface) ----
 
-    // Polls the provider chain every PollIntervalMs until find (given a provider) returns a match or ImplicitWaitMs (or the implicitWaitMs override) elapses; throws ElementNotFoundError with a closest-match hint on timeout.
+    // Polls the provider chain every PollIntervalMs until find (given a provider) returns a match or ImplicitWaitMs (or the implicitWaitMs override) elapses; throws ElementNotFoundError on timeout, with a closest-match hint and screenshot unless the wait was overridden.
     // Shared by the plain and scoped FindAsync paths — they only differ in which provider method find calls.
     private async Task<ElementHandle> PollAsync(Locator locator, AppSession session, Func<IElementProvider, Task<ElementHandle?>> find, CancellationToken ct, int? implicitWaitMs = null)
     {
         var stopwatch = Stopwatch.StartNew();
         var attempted = new List<string>();
+        bool timedOut;
 
         while (true)
         {
+            timedOut = false;
             foreach (var provider in _providers)
             {
                 if (!attempted.Contains(provider.ProviderName))
                     attempted.Add(provider.ProviderName);
 
                 // Delegates the actual lookup to the caller's closure — whole-session or scoped, per which FindAsync overload called in.
-                var found = await find(provider).ConfigureAwait(false);
+                var (finished, found) = await TrySearchAsync(provider.ProviderName, () => find(provider)).ConfigureAwait(false);
+                timedOut |= !finished;
                 if (found is not null)
                 {
                     ApplySettingsTo(found);
@@ -131,10 +152,15 @@ public sealed class ElementResolver
             await Task.Delay(_options.PollIntervalMs, ct).ConfigureAwait(false);
         }
 
-        var tree = await TrySnapshotAsync(session, ct).ConfigureAwait(false);
+        // An overridden wait means the caller runs its own retry loop (FindByScrollingAsync, once per scroll step), so the snapshot and screenshot are left to its final attempt.
+        if (implicitWaitMs is not null)
+            throw new ElementNotFoundError(locator, attempted.ToArray(), (int)stopwatch.ElapsedMilliseconds, hint: timedOut ? TimedOutHint : null);
+
+        // No closest match after a timeout: the snapshot would likely wait out the same slow part of the app again.
+        var tree = timedOut ? null : await TrySnapshotAsync(session, ct).ConfigureAwait(false);
         var closestMatch = tree is null ? null : ClosestMatchFinder.Find(locator, tree);
         var screenshotPath = _options.AnnotateFailureScreenshots ? await TrySaveAnnotatedScreenshotAsync(session, closestMatch?.BoundingRect, ct).ConfigureAwait(false) : null;
-        throw new ElementNotFoundError(locator, attempted.ToArray(), (int)stopwatch.ElapsedMilliseconds, closestMatch, screenshotPath);
+        throw new ElementNotFoundError(locator, attempted.ToArray(), (int)stopwatch.ElapsedMilliseconds, closestMatch, screenshotPath, timedOut ? TimedOutHint : null);
     }
 
     // Saves an annotated window screenshot to %TEMP% and returns its path; null (logged) on any failure, so a diagnostics problem never masks the ElementNotFoundError being thrown.
@@ -219,17 +245,20 @@ public sealed class ElementResolver
         return await PollAsync(locator, session, provider => FindViaFreshScopeAsync(provider, locator, scope, session, ct), ct).ConfigureAwait(false);
     }
 
-    // Resolves LocatorStrategy.Spatial: the element nearest the anchor in the given direction, via SpatialMatcher.
+    // Resolves LocatorStrategy.Spatial: the element nearest the anchor in the given direction, via SpatialMatcher; waits for the anchor, but looks for the target only once.
     private async Task<ElementHandle> FindSpatialAsync(Locator locator, AppSession session, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
         var anchor = await FindAsync(locator.Anchor!, session, ct).ConfigureAwait(false);
+        // An empty rect (offscreen, collapsed) reads as the screen's origin, so measuring from it would pick whatever is near the corner.
+        if (!(anchor.BoundingRect.Width > 0 && anchor.BoundingRect.Height > 0))
+            throw new ElementNotFoundError(locator, new[] { "spatial" }, (int)stopwatch.ElapsedMilliseconds, hint: "The anchor was found but has no on-screen size to measure from");
         var tree = await TrySnapshotAsync(session, ct).ConfigureAwait(false);
 
-        // Snapshot-backed stand-ins, only good for rect matching — they have no live native handle.
+        // Snapshot-backed stand-ins, only good for rect matching — they have no live native handle. They need a size too, for the same reason as the anchor.
         var candidates = (tree ?? Array.Empty<ElementSnapshot>())
             .DescendantsAndSelf()
-            .Where(s => s.Id != anchor.Id)
+            .Where(s => s.Id != anchor.Id && s.BoundingRect.Width > 0 && s.BoundingRect.Height > 0)
             .Select(s => new ElementHandle(s.Id, "snapshot", new object())
             {
                 Name = s.Name,
@@ -248,22 +277,33 @@ public sealed class ElementResolver
         return await FindAsync(Locator.ByRuntimeId(nearest.Id), session, ct).ConfigureAwait(false);
     }
 
+    // Refuses a relative (Spatial) locator in a call that asks the providers directly: none of them understands one, so it would read as "no match" and let a wait for absence pass.
+    private static void ThrowIfSpatial(Locator locator, string method)
+    {
+        if (locator.Strategy == LocatorStrategy.Spatial)
+            throw new NotSupportedException($"{method} doesn't support relative locators (Locator.Near). Find the element with FindAsync first, then pass Locator.ByRuntimeId(element.Id).");
+    }
+
     // ---- Waiting on element state (public) ----
 
-    // Polls the provider chain every PollIntervalMs until every provider returns null for the locator, or ImplicitWaitMs elapses; throws ElementStillPresentError on timeout.
+    // Polls the provider chain every PollIntervalMs until every provider finishes a search without finding the locator, or ImplicitWaitMs elapses; throws ElementStillPresentError on timeout.
     public async Task WaitUntilGoneAsync(Locator locator, AppSession session, CancellationToken ct = default)
     {
+        ThrowIfSpatial(locator, nameof(WaitUntilGoneAsync));
         var stopwatch = Stopwatch.StartNew();
 
         while (true)
         {
             var stillPresent = false;
+            var timedOut = false;
             foreach (var provider in _providers)
             {
+                bool finished;
                 ElementHandle? found;
-                try { found = await provider.FindElementAsync(locator, session, ct).ConfigureAwait(false); }
+                try { (finished, found) = await TrySearchAsync(provider.ProviderName, () => provider.FindElementAsync(locator, session, ct)).ConfigureAwait(false); }
                 // A closed popup view's elements are gone with it, which is what this waits for.
-                catch (StaleElementError ex) when (session.RootElement is { } root && ex.Element == root) { found = null; }
+                catch (StaleElementError ex) when (session.RootElement is { } root && ex.Element == root) { (finished, found) = (true, null); }
+                timedOut |= !finished;
                 if (found is not null)
                 {
                     stillPresent = true;
@@ -271,14 +311,19 @@ public sealed class ElementResolver
                 }
             }
 
-            if (!stillPresent)
+            if (!stillPresent && !timedOut)
             {
                 _logger?.Info("Element gone", new { locator.Strategy, locator.Value, elapsedMs = stopwatch.ElapsedMilliseconds });
                 return;
             }
 
             if (stopwatch.ElapsedMilliseconds >= _options.ImplicitWaitMs)
-                throw new ElementStillPresentError(locator, (int)stopwatch.ElapsedMilliseconds);
+            {
+                // The element was still there on the last look, or that look never finished.
+                if (stillPresent)
+                    throw new ElementStillPresentError(locator, (int)stopwatch.ElapsedMilliseconds);
+                throw new ElementStillPresentError(locator, (int)stopwatch.ElapsedMilliseconds, $"{TimedOutHint}, so it may already be gone") { SearchTimedOut = true };
+            }
 
             await Task.Delay(_options.PollIntervalMs, ct).ConfigureAwait(false);
         }
@@ -287,13 +332,21 @@ public sealed class ElementResolver
     // Polls the provider chain every PollIntervalMs until the located element satisfies condition, or ImplicitWaitMs elapses; throws ElementConditionTimeoutError on timeout. The primitive Stage 9's Expect() assertions poll on.
     public async Task<ElementHandle> WaitForAsync(Locator locator, Func<ElementHandle, bool> condition, AppSession session, CancellationToken ct = default)
     {
+        ThrowIfSpatial(locator, nameof(WaitForAsync));
         var stopwatch = Stopwatch.StartNew();
 
         while (true)
         {
+            var timedOut = false;
             foreach (var provider in _providers)
             {
-                var found = await provider.FindElementAsync(locator, session, ct).ConfigureAwait(false);
+                var (finished, found) = await TrySearchAsync(provider.ProviderName, () => provider.FindElementAsync(locator, session, ct)).ConfigureAwait(false);
+                // A half-read element's blanks would pass for "not visible" or "disabled", so the condition isn't tried on one.
+                if (!finished || found is { ReadTimedOut: true })
+                {
+                    timedOut = true;
+                    continue;
+                }
                 if (found is not null && condition(found))
                 {
                     ApplySettingsTo(found);
@@ -303,7 +356,7 @@ public sealed class ElementResolver
             }
 
             if (stopwatch.ElapsedMilliseconds >= _options.ImplicitWaitMs)
-                throw new ElementConditionTimeoutError(locator, (int)stopwatch.ElapsedMilliseconds);
+                throw new ElementConditionTimeoutError(locator, (int)stopwatch.ElapsedMilliseconds, timedOut ? TimedOutHint : null);
 
             await Task.Delay(_options.PollIntervalMs, ct).ConfigureAwait(false);
         }
@@ -311,13 +364,16 @@ public sealed class ElementResolver
 
     // ---- Finding multiple elements (public FindAllAsync/FindAllScopedAsync surface) ----
 
-    // Single pass across the provider chain (no retry) — calls find (given a provider) and returns the first non-empty match list. Shared by the plain and scoped FindAllAsync paths.
+    // Single pass across the provider chain (no retry) — calls find (given a provider) and returns the first non-empty match list; TimeoutException if nothing was found and a search timed out, since empty has to mean none are there. Shared by the plain and scoped FindAllAsync paths.
     private async Task<IReadOnlyList<ElementHandle>> FindAllViaAsync(Locator locator, Func<IElementProvider, Task<IReadOnlyList<ElementHandle>>> find, CancellationToken ct)
     {
+        ThrowIfSpatial(locator, "Finding all matches");
+        var timedOut = false;
         foreach (var provider in _providers)
         {
-            var matches = await find(provider).ConfigureAwait(false);
-            if (matches.Count > 0)
+            var (finished, matches) = await TrySearchAsync(provider.ProviderName, () => find(provider)).ConfigureAwait(false);
+            timedOut |= !finished;
+            if (matches is { Count: > 0 })
             {
                 foreach (var match in matches)
                     ApplySettingsTo(match);
@@ -326,6 +382,8 @@ public sealed class ElementResolver
             }
         }
 
+        if (timedOut)
+            throw new TimeoutException($"No matches for {locator.Strategy}={locator.Value}, but a search timed out before finishing, so there may be some.");
         return Array.Empty<ElementHandle>();
     }
 
@@ -385,7 +443,7 @@ public sealed class ElementResolver
 
     // ---- Tree snapshot (public) ----
 
-    // Snapshots the tree from the first provider whose result has descendants beneath the root.
+    // Snapshots the tree from the first provider whose result has descendants beneath the root; one whose snapshot times out is skipped.
     public async Task<IReadOnlyList<ElementSnapshot>?> TrySnapshotAsync(AppSession session, CancellationToken ct = default)
     {
         IReadOnlyList<ElementSnapshot>? rootOnlyFallback = null;
@@ -393,8 +451,8 @@ public sealed class ElementResolver
 
         foreach (var provider in _providers)
         {
-            var snapshot = await provider.SnapshotTreeAsync(session, ct).ConfigureAwait(false);
-            if (snapshot.Count == 0)
+            var (_, snapshot) = await TrySearchAsync(provider.ProviderName, () => provider.SnapshotTreeAsync(session, ct)).ConfigureAwait(false);
+            if (snapshot is null or { Count: 0 })
                 continue;
 
             if (snapshot.Any(s => s.Children.Count > 0))

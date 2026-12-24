@@ -72,9 +72,10 @@ internal static class AssertCommand
             await using var app = await CliSession.AttachAsync(pid, ct, implicitWaitMs: timeout);
             if (checks.Count == 1 && AssertChecks.IsAbsent(checks[0]) && target!.Scope is null)
             {
-                try { await app.WaitUntilGoneAsync(target.Target, ct); }
-                catch (ElementStillPresentError) { throw new AssertionFailedException([new AssertCheck("exists", false, true, false)]); }
-                return new CliResult("Assertion passed: absent.", new { passed = true, checks = new[] { new AssertCheck("exists", false, false, true) } });
+                var absent = await AssertChecks.WaitUntilAbsentAsync(app, target.Target, ct);
+                if (!absent.Passed)
+                    throw new AssertionFailedException([absent]);
+                return new CliResult("Assertion passed: absent.", new { passed = true, checks = new[] { absent } });
             }
 
             // Step 5: evaluate all checks, re-running every 100 ms until they all pass or the timeout elapses; the image result is fixed, so a failing one stops the retries.

@@ -40,19 +40,21 @@ public sealed class AppExpectDemoTests(NotepadFixture fixture) : AutoMancerTest(
     [Fact]
     public async Task ToHaveDialogAsync_ThenToHaveNoDialogAsync_AroundTheOpenDialog()
     {
-        await Expect().ToHaveNoDialogAsync();
+        // Matched by title, since Notepad can reopen windows from an earlier session and those would count as dialogs too.
+        var openDialog = new WindowMatchOptions { TitleContains = "Open" };
+        await Expect().ToHaveNoDialogAsync(openDialog);
 
         await App.HotkeyAsync(new KeyModifiers(Control: true), [Key.O]);
-        var dialog = await App.WaitForWindowAsync(new WindowMatchOptions { TitleContains = "Open" });
+        var dialog = await App.WaitForWindowAsync(openDialog);
         try
         {
-            await Expect().ToHaveDialogAsync(new WindowMatchOptions { TitleContains = "Open" });
+            await Expect().ToHaveDialogAsync(openDialog);
         }
         finally
         {
             await dialog.PressKeyAsync(Key.Escape);
         }
-        await Expect().ToHaveNoDialogAsync();
+        await Expect().ToHaveNoDialogAsync(openDialog);
     }
 
     // End-of-test health checks: the app still responds, its window has stopped changing, and its memory and handle use stay under loose ceilings that would catch a runaway leak.
